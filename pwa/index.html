@@ -4,99 +4,116 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Food Logger</title>
-  <meta name="description" content="Log meals with photos and tags">
-  <meta name="theme-color" content="#16a34a">
+  <meta name="description" content="A photo food diary with calorie and macro estimates">
+  <meta name="theme-color" content="#F7F7F4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141A16" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
 
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Food Logger">
 
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
+  <!-- Inline icon sprite: 24px stroke icons, inherit currentColor -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></symbol>
+      <symbol id="i-signout" viewBox="0 0 24 24"><path d="M14 4.5H6.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1H14M10.5 12h10m0 0-3.5-3.5M20.5 12 17 15.5"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5a1.5 1.5 0 0 1 1.5-1.5h2.3l1.5-2h5.4l1.5 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.75" r="3.5"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.5"/><path d="m4.5 17 4.5-4.5 3.5 3.5 2.5-2.5 4.5 4.5"/></symbol>
+    </defs>
+  </svg>
+
   <header class="app-header">
-    <h1>🍽️ Food Logger</h1>
-    <div class="header-actions">
-      <button id="goals-btn" class="icon-btn" title="Daily goals" aria-label="Daily goals" hidden>🎯</button>
-      <button id="export-btn" class="icon-btn" title="Export data" aria-label="Export data" hidden>⬇︎</button>
-      <button id="signout-btn" class="icon-btn" title="Sign out" aria-label="Sign out" hidden>⎋</button>
-    </div>
+    <h1 class="brand">Food Logger</h1>
+    <nav class="header-actions" aria-label="Account">
+      <button id="goals-btn" class="icon-btn" title="Daily goals" aria-label="Daily goals" hidden><svg class="icon"><use href="#i-target"/></svg></button>
+      <button id="export-btn" class="icon-btn" title="Export data" aria-label="Export data" hidden><svg class="icon"><use href="#i-download"/></svg></button>
+      <button id="signout-btn" class="icon-btn" title="Sign out" aria-label="Sign out" hidden><svg class="icon"><use href="#i-signout"/></svg></button>
+    </nav>
   </header>
 
   <!-- Shown when config.js still has placeholders -->
   <main id="setup-view" class="center-view" hidden>
-    <div class="auth-card">
-      <div class="empty-emoji">🛠️</div>
-      <h2>Almost there</h2>
-      <p class="muted">Supabase isn't configured yet. Fill in <code>config.js</code> with your project URL and anon key, then reload. See README for full setup.</p>
+    <div class="auth-panel">
+      <h2 class="auth-title">Almost set up</h2>
+      <p class="muted">Supabase isn't configured. Add your project URL and anon key to <code>config.js</code>, then reload. The README has the full setup.</p>
     </div>
   </main>
 
   <!-- Sign in -->
   <main id="auth-view" class="center-view" hidden>
-    <div class="auth-card">
-      <div class="empty-emoji">🍽️</div>
-      <h2>Food Logger</h2>
-      <p class="muted">Sign in with your email — no password needed.</p>
-      <form id="auth-form">
-        <input id="auth-email" type="email" placeholder="you@example.com" required
+    <div class="auth-panel">
+      <h2 class="auth-title">What did you eat today?</h2>
+      <p class="muted">Sign in with your email. We'll send a link and a 6-digit code, so there's no password to remember.</p>
+      <form id="auth-form" class="auth-form">
+        <label class="field-label" for="auth-email">Email</label>
+        <input id="auth-email" class="input" type="email" placeholder="you@example.com" required
                autocomplete="email" inputmode="email">
-        <button type="submit" class="primary-btn" id="auth-send">Send login link</button>
+        <button type="submit" class="primary-btn" id="auth-send">Email me a sign-in link</button>
       </form>
-      <form id="otp-form" hidden>
-        <p class="muted">Link sent ✓ — tap it on this device, or enter the 6-digit code from the email (valid 1 hour). No email? Check spam.</p>
-        <input id="otp-code" type="text" placeholder="123456" inputmode="numeric"
+      <form id="otp-form" class="auth-form" hidden>
+        <p class="muted">Check your email. Tap the link on this device, or enter the 6-digit code below. It works for 1 hour. Not there? Look in spam.</p>
+        <label class="field-label" for="otp-code">Code</label>
+        <input id="otp-code" class="input code-input" type="text" placeholder="123456" inputmode="numeric"
                autocomplete="one-time-code" maxlength="6">
-        <button type="submit" class="primary-btn">Verify code</button>
+        <button type="submit" class="primary-btn">Sign in with code</button>
       </form>
-      <p id="auth-status" class="auth-status" hidden></p>
+      <p id="auth-status" class="auth-status" role="alert" hidden></p>
     </div>
   </main>
 
   <main id="log-view" class="log-view" hidden>
     <div id="entries-list"></div>
     <div id="empty-state" class="empty-state" hidden>
-      <div class="empty-emoji">📸</div>
-      <p>No meals logged yet.</p>
-      <p class="muted">Tap the camera button to snap your first meal.</p>
+      <h2 class="empty-title">Your diary is empty</h2>
+      <p class="muted">Photograph your next meal. Calories and macros are estimated after you save it.</p>
     </div>
   </main>
 
-  <button id="add-btn" class="fab" aria-label="Log a meal" hidden>📷</button>
+  <button id="add-btn" class="fab" aria-label="Log a meal" hidden>
+    <svg class="icon"><use href="#i-camera"/></svg><span>Log meal</span>
+  </button>
   <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
   <input type="file" id="gallery-input" accept="image/*" hidden>
 
   <!-- Capture source chooser -->
   <div id="source-sheet" class="sheet-backdrop" hidden>
-    <div class="sheet">
-      <button class="sheet-option" id="source-camera">📷 Take photo</button>
-      <button class="sheet-option" id="source-gallery">🖼️ Choose from gallery</button>
+    <div class="sheet" role="dialog" aria-label="Add a photo">
+      <button class="sheet-option" id="source-camera"><svg class="icon"><use href="#i-camera"/></svg>Take photo</button>
+      <button class="sheet-option" id="source-gallery"><svg class="icon"><use href="#i-image"/></svg>Choose from library</button>
       <button class="sheet-option cancel" id="source-cancel">Cancel</button>
     </div>
   </div>
 
   <!-- Daily goals -->
   <div id="goals-sheet" class="sheet-backdrop" hidden>
-    <form class="sheet goals-form" id="goals-form">
-      <h2 class="sheet-title">🎯 Daily goals</h2>
-      <p class="muted sheet-hint">Leave a field empty for no goal. Synced to your account.</p>
+    <form class="sheet goals-form" id="goals-form" role="dialog" aria-labelledby="goals-title">
+      <h2 class="sheet-title" id="goals-title">Daily goals</h2>
+      <p class="muted sheet-hint">Set only what you track. Leave a field empty for no goal.</p>
       <div class="goals-grid">
-        <label>Calories <span class="muted">kcal</span>
-          <input type="number" name="calories" inputmode="numeric" min="0" max="20000" step="1" placeholder="e.g. 2000">
+        <label><span>Calories <span class="muted">kcal</span></span>
+          <input class="input" type="number" name="calories" inputmode="numeric" min="0" max="20000" step="1" placeholder="2000">
         </label>
-        <label>Protein <span class="muted">g</span>
-          <input type="number" name="protein_g" inputmode="numeric" min="0" max="2000" step="1" placeholder="—">
+        <label><span>Protein <span class="muted">g</span></span>
+          <input class="input" type="number" name="protein_g" inputmode="numeric" min="0" max="2000" step="1">
         </label>
-        <label>Carbs <span class="muted">g</span>
-          <input type="number" name="carbs_g" inputmode="numeric" min="0" max="2000" step="1" placeholder="—">
+        <label><span>Carbs <span class="muted">g</span></span>
+          <input class="input" type="number" name="carbs_g" inputmode="numeric" min="0" max="2000" step="1">
         </label>
-        <label>Fat <span class="muted">g</span>
-          <input type="number" name="fat_g" inputmode="numeric" min="0" max="2000" step="1" placeholder="—">
+        <label><span>Fat <span class="muted">g</span></span>
+          <input class="input" type="number" name="fat_g" inputmode="numeric" min="0" max="2000" step="1">
         </label>
       </div>
       <button type="submit" class="primary-btn" id="goals-save">Save goals</button>
@@ -104,57 +121,57 @@
     </form>
   </div>
 
-  <!-- Tag editor (new entry + edit existing) -->
-  <div id="editor" class="editor" hidden>
+  <!-- Meal editor (new entry + edit existing) -->
+  <div id="editor" class="editor" role="dialog" aria-labelledby="editor-title" hidden>
     <header class="editor-header">
       <button id="editor-cancel" class="text-btn">Cancel</button>
-      <h2 id="editor-title">New Meal</h2>
+      <h2 id="editor-title">New meal</h2>
       <button id="editor-save" class="text-btn primary">Save</button>
     </header>
 
     <div class="editor-body">
       <div class="preview-wrap">
-        <img id="editor-preview" alt="Meal photo preview">
+        <img id="editor-preview" alt="Meal photo">
       </div>
 
-      <label class="field-label">Meal</label>
-      <div class="segmented" id="meal-type" role="radiogroup">
-        <button data-meal="breakfast">🌅 Breakfast</button>
-        <button data-meal="lunch">☀️ Lunch</button>
-        <button data-meal="dinner">🌙 Dinner</button>
-        <button data-meal="snack">🍿 Snack</button>
+      <div class="field-label" id="meal-label">Meal</div>
+      <div class="segmented" id="meal-type" role="radiogroup" aria-labelledby="meal-label">
+        <button type="button" data-meal="breakfast">Breakfast</button>
+        <button type="button" data-meal="lunch">Lunch</button>
+        <button type="button" data-meal="dinner">Dinner</button>
+        <button type="button" data-meal="snack">Snack</button>
       </div>
 
-      <label class="field-label" for="tag-input">Tags</label>
+      <label class="field-label" for="tag-input">What's on the plate <span class="muted">helps the estimate</span></label>
       <div class="tag-box" id="tag-box">
         <div id="selected-tags" class="selected-tags"></div>
-        <input id="tag-input" type="text" placeholder="e.g. dal, rice, salad…"
+        <input id="tag-input" type="text" placeholder="dal, rice, salad"
                autocomplete="off" autocapitalize="none" enterkeyhint="done">
       </div>
       <div id="tag-suggestions" class="tag-suggestions"></div>
 
-      <label class="field-label" for="note-input">Note <span class="muted">(optional)</span></label>
-      <input id="note-input" type="text" placeholder="Half portion, homemade…" autocomplete="off">
+      <label class="field-label" for="note-input">Note <span class="muted">optional</span></label>
+      <input id="note-input" class="input" type="text" placeholder="Half portion, homemade" autocomplete="off">
 
-      <label class="field-label" for="time-input">Time</label>
-      <input id="time-input" type="datetime-local">
+      <label class="field-label" for="time-input">Eaten at</label>
+      <input id="time-input" class="input" type="datetime-local">
 
-      <div class="ai-placeholder" id="ai-box">
-        <div id="ai-summary">🤖 Calories &amp; macros: <em>analyzed automatically after saving</em>.</div>
+      <section class="ai-box" id="ai-box" aria-live="polite">
+        <div id="ai-summary" class="ai-summary"></div>
         <div id="ai-foods" class="ai-foods" hidden></div>
-        <button id="analyze-btn" class="analyze-btn" hidden>🔍 Re-analyze photo</button>
-      </div>
+        <button id="analyze-btn" class="secondary-btn" hidden>Estimate again</button>
+      </section>
 
-      <button id="editor-delete" class="danger-btn" hidden>Delete entry</button>
+      <button id="editor-delete" class="danger-btn" hidden>Delete meal</button>
     </div>
   </div>
 
   <!-- Full image lightbox -->
   <div id="lightbox" class="lightbox" hidden>
-    <img id="lightbox-img" alt="Meal photo">
+    <img id="lightbox-img" alt="Meal photo, full size">
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <script type="module" src="app.js"></script>
 </body>
