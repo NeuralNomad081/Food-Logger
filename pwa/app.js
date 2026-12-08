@@ -44,7 +44,14 @@ const els = {
   lightboxImg: $('lightbox-img'),
   toast: $('toast'),
   exportBtn: $('export-btn'),
+  goalsBtn: $('goals-btn'),
+  goalsSheet: $('goals-sheet'),
+  goalsForm: $('goals-form'),
+  goalsSave: $('goals-save'),
 };
+
+const GOAL_KEYS = ['calories', 'protein_g', 'carbs_g', 'fat_g'];
+let goals = {};
 
 // Editor state: null when closed.
 let draft = null;
@@ -154,6 +161,7 @@ function showView(name) {
   els.logView.hidden = name !== 'log';
   els.addBtn.hidden = name !== 'log';
   els.exportBtn.hidden = name !== 'log';
+  els.goalsBtn.hidden = name !== 'log';
   els.signoutBtn.hidden = name !== 'log';
 }
 
@@ -279,33 +287,133 @@ async function renderLog() {
   els.emptyState.hidden = entries.length > 0;
   els.entriesList.innerHTML = '';
 
-  let currentDay = null;
-  let dayEntries = 0;
-  let dayHeaderEl = null;
-
+  // Entries arrive newest-first, so consecutive grouping by local day is enough.
+  const days = [];
   for (const entry of entries) {
     const label = dayLabel(entry.timestamp);
-    if (label !== currentDay) {
-      if (dayHeaderEl) setDayCount(dayHeaderEl, dayEntries);
-      currentDay = label;
-      dayEntries = 0;
-      dayHeaderEl = document.createElement('div');
-      dayHeaderEl.className = 'day-header';
-      dayHeaderEl.textContent = label;
-      els.entriesList.appendChild(dayHeaderEl);
-    }
-    dayEntries++;
-    els.entriesList.appendChild(entryCard(entry, thumbUrls.get(entry.thumbPath)));
+    if (days.at(-1)?.label !== label) days.push({ label, entries: [] });
+    days.at(-1).entries.push(entry);
   }
-  if (dayHeaderEl) setDayCount(dayHeaderEl, dayEntries);
+
+  for (const day of days) {
+    const header = document.createElement('div');
+    header.className = 'day-header';
+    header.textContent = day.label;
+    const count = document.createElement('span');
+    count.className = 'day-count';
+    const n = day.entries.length;
+    count.textContent = ` · ${n} meal${n === 1 ? '' : 's'}`;
+    header.appendChild(count);
+    els.entriesList.append(header, daySummary(day.entries));
+    for (const entry of day.entries) {
+      els.entriesList.appendChild(entryCard(entry, thumbUrls.get(entry.thumbPath)));
+    }
+  }
 }
 
-function setDayCount(headerEl, n) {
-  const span = document.createElement('span');
-  span.className = 'day-count';
-  span.textContent = ` · ${n} meal${n === 1 ? '' : 's'}`;
-  headerEl.appendChild(span);
+/* ---------- daily totals ---------- */
+
+function dayTotals(entries) {
+  const t = { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, pending: 0 };
+  for (const e of entries) {
+    if (e.analysis?.status !== 'done') { t.pending++; continue; }
+    for (const k of GOAL_KEYS) t[k] += Number(e.analysis[k]) || 0;
+  }
+  return t;
 }
+
+// Progress bar element; `over` styling once past 100% of goal.
+function progressBar(value, goal) {
+  const bar = document.createElement('div');
+  bar.className = 'progress';
+  const fill = document.createElement('div');
+  fill.className = 'progress-fill' + (value > goal ? ' over' : '');
+  fill.style.width = `${Math.min(100, (value / goal) * 100)}%`;
+  bar.appendChild(fill);
+  return bar;
+}
+
+function daySummary(entries) {
+  const t = dayTotals(entries);
+  const box = document.createElement('div');
+  box.className = 'day-summary';
+
+  const kcal = document.createElement('div');
+  kcal.className = 'day-kcal';
+  const big = document.createElement('strong');
+  big.textContent = Math.round(t.calories).toLocaleString();
+  kcal.append('🔥 ', big);
+  const unit = document.createElement('span');
+  unit.className = 'muted';
+  if (goals.calories) {
+    const left = Math.round(goals.calories - t.calories);
+    unit.textContent = ` / ${goals.calories.toLocaleString()} kcal · `
+      + (left >= 0 ? `${left.toLocaleString()} left` : `${(-left).toLocaleString()} over`);
+  } else {
+    unit.textContent = ' kcal';
+  }
+  kcal.appendChild(unit);
+  box.appendChild(kcal);
+  if (goals.calories) box.appendChild(progressBar(t.calories, goals.calories));
+
+  const macros = document.createElement('div');
+  macros.className = 'day-macros';
+  for (const [key, label] of [['protein_g', 'P'], ['carbs_g', 'C'], ['fat_g', 'F']]) {
+    const m = document.createElement('div');
+    m.className = 'day-macro';
+    const val = Math.round(t[key]);
+    m.textContent = goals[key] ? `${label} ${val}/${goals[key]}g` : `${label} ${val}g`;
+    if (goals[key]) m.appendChild(progressBar(t[key], goals[key]));
+    macros.appendChild(m);
+  }
+  box.appendChild(macros);
+
+  if (t.pending) {
+    const p = document.createElement('div');
+    p.className = 'day-pending';
+    p.textContent = `+ ${t.pending} meal${t.pending === 1 ? '' : 's'} not analyzed yet`;
+    box.appendChild(p);
+  }
+  return box;
+}
+
+/* ---------- goals sheet ---------- */
+
+function sanitizeGoals(raw) {
+  const out = {};
+  for (const k of GOAL_KEYS) {
+    const n = Math.round(Number(raw?.[k]));
+    if (Number.isFinite(n) && n > 0) out[k] = n;
+  }
+  return out;
+}
+
+els.goalsBtn.addEventListener('click', () => {
+  for (const k of GOAL_KEYS) els.goalsForm.elements[k].value = goals[k] ?? '';
+  els.goalsSheet.hidden = false;
+});
+$('goals-cancel').addEventListener('click', () => { els.goalsSheet.hidden = true; });
+els.goalsSheet.addEventListener('click', e => {
+  if (e.target === els.goalsSheet) els.goalsSheet.hidden = true;
+});
+els.goalsForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const next = sanitizeGoals(Object.fromEntries(
+    GOAL_KEYS.map(k => [k, els.goalsForm.elements[k].value])
+  ));
+  els.goalsSave.disabled = true;
+  try {
+    goals = sanitizeGoals(await FoodAPI.saveGoals(next));
+    els.goalsSheet.hidden = true;
+    toast('Goals saved ✓');
+    await renderLog();
+  } catch (err) {
+    log.error(err);
+    toast(`Could not save goals: ${err.message}`, 4000);
+  } finally {
+    els.goalsSave.disabled = false;
+  }
+});
 
 function entryCard(entry, thumbUrl) {
   const card = document.createElement('div');
@@ -696,6 +804,7 @@ async function init() {
   FoodAPI.onAuthChange(s => {
     const wasSignedIn = !!session;
     session = s;
+    goals = sanitizeGoals(s?.user?.user_metadata?.goals);
     if (s && !wasSignedIn) {
       showView('log');
       renderLog();
@@ -705,6 +814,7 @@ async function init() {
     }
   });
   if (session) {
+    goals = sanitizeGoals(session.user?.user_metadata?.goals);
     showView('log');
     renderLog();
   } else {

@@ -88,6 +88,7 @@ Browser (PWA)
 - Images downscaled client-side: 1280px JPEG (sent to Groq) + 200px thumbnail.
 - New entry → saved → analysis fires automatically; card updates to `🔥 N kcal · P/C/F`.
 - Re-analyze button inside entry editor.
+- Each day shows a totals card (kcal + P/C/F from analyzed meals). 🎯 in the header sets optional daily goals, stored in the user's Supabase `user_metadata.goals` (syncs across devices, no table needed).
 - Export button downloads full JSON (metadata + images as data URLs).
 - Service worker caches app shell only — data always live. Bump `CACHE_VERSION` in [`sw.js`](sw.js) when shell files change.
 
