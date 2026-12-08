@@ -102,7 +102,8 @@ export default async function handler(req, res) {
     await supabase.from('entries')
       .update({ analysis: { status: 'error', error: 'Could not load image' } })
       .eq('id', entryId)
-      .eq('user_id', userId);
+      .eq('user_id', userId)
+      .neq('analysis->>status', 'done'); // a failed retry keeps the earlier estimate
     return fail(500, 'Could not load image', { detail: imgErr?.message, path: entry.image_path });
   }
   const b64 = Buffer.from(await imgBlob.arrayBuffer()).toString('base64');
