@@ -57,6 +57,10 @@ let goals = {};
 let draft = null;
 let objectUrls = [];
 let session = null;
+// Entry ids with an /api/analyze request running in this tab.
+const analyzing = new Set();
+// Top tags for the open editor, fetched once per open.
+let topTags = [];
 
 /* ---------- utils ---------- */
 
@@ -123,9 +127,10 @@ function el(tag, className, content) {
 }
 
 // Status copy for an entry whose estimate isn't done.
-function pendingStatus(analysis) {
+function pendingStatus(analysis, entryId) {
   if (analysis?.status === 'error') return { text: 'Estimate failed. Open to try again.', cls: 'error' };
-  return { text: 'Estimating calories…', cls: 'working' };
+  if (analysis?.status === 'analyzing' || analyzing.has(entryId)) return { text: 'Estimating calories…', cls: 'working' };
+  return { text: 'Not estimated yet. Open to estimate.', cls: 'error' };
 }
 
 // "620 kcal  P 24  C 90  F 14" as styled spans.
@@ -287,8 +292,23 @@ els.otpForm.addEventListener('submit', async e => {
 });
 
 els.signoutBtn.addEventListener('click', async () => {
-  await FoodAPI.signOut();
+  try {
+    await FoodAPI.signOut();
+  } catch (err) {
+    log.error(err);
+    toast(`Could not sign out: ${err.message}`, 4000);
+  }
 });
+
+// Drop everything belonging to the signed-out user.
+function resetSignedOutUI() {
+  closeEditor();
+  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox]) sheet.hidden = true;
+  els.lightboxImg.removeAttribute('src');
+  els.entriesList.innerHTML = '';
+  revokeUrls();
+  analyzing.clear();
+}
 
 /* ---------- log list rendering ---------- */
 
@@ -466,7 +486,7 @@ function mealRow(entry, thumbUrl) {
   if (entry.analysis?.status === 'done') {
     body.appendChild(nutritionLine(entry.analysis));
   } else {
-    const s = pendingStatus(entry.analysis);
+    const s = pendingStatus(entry.analysis, entry.id);
     body.appendChild(el('div', `meal-status ${s.cls}`, s.text));
   }
 
@@ -555,24 +575,36 @@ async function openEditor(mode, entry, blobs) {
       els.editorPreview.src = urls.get(entry.imagePath) || urls.get(entry.thumbPath) || '';
     }).catch(() => {});
   }
-  await renderSuggestions();
+  topTags = [];
+  renderSuggestions();
+  const openedId = draft.id;
+  topTags = await FoodAPI.getTopTags(14).catch(() => []);
+  if (draft?.id === openedId) renderSuggestions();
 }
 
 function renderAiBox() {
   const a = draft?.analysis;
-  els.analyzeBtn.hidden = draft?.mode === 'new' || a?.status === 'analyzing';
+  const busy = a?.status === 'analyzing' || analyzing.has(draft?.id);
+  els.analyzeBtn.hidden = draft?.mode === 'new' || busy;
+  els.analyzeBtn.textContent = a?.status === 'done' ? 'Estimate again' : 'Estimate calories';
   els.aiFoods.hidden = true;
   els.aiSummary.innerHTML = '';
   if (draft?.mode === 'new') {
     els.aiSummary.textContent = 'Calories and macros are estimated from the photo after you save.';
     return;
   }
-  if (a?.status === 'analyzing') {
+  if (busy) {
     els.aiSummary.textContent = 'Estimating calories…';
     return;
   }
+  if (a?.status === 'error' && a.error) {
+    els.aiSummary.textContent = `Estimate failed: ${a.error.replace(/[.,\s]+$/, '')}. Try again below.`;
+    return;
+  }
   if (a?.status !== 'done') {
-    els.aiSummary.textContent = pendingStatus(a).text.replace('Open to try again.', 'Try again below.');
+    els.aiSummary.textContent = pendingStatus(a, draft.id).text
+      .replace('Open to try again.', 'Try again below.')
+      .replace('Open to estimate.', 'Estimate it below.');
     return;
   }
   els.aiSummary.append(
@@ -640,12 +672,11 @@ function renderSelectedTags() {
   }
 }
 
-async function renderSuggestions() {
-  const top = await FoodAPI.getTopTags(14).catch(() => []);
+function renderSuggestions() {
   if (!draft) return;
   const typed = normalizeTag(els.tagInput.value);
   els.tagSuggestions.innerHTML = '';
-  top
+  topTags
     .filter(t => !draft.tags.includes(t))
     .filter(t => !typed || t.includes(typed))
     .slice(0, 8)
@@ -686,26 +717,31 @@ els.tagBox.addEventListener('click', () => els.tagInput.focus());
 /* --- analysis --- */
 
 async function runAnalysis(entryId) {
+  if (analyzing.has(entryId)) return;
+  analyzing.add(entryId);
+  let result;
   try {
-    const analysis = await FoodAPI.analyze(entryId);
-    toast(`Estimated ${fmt(analysis.calories)} kcal`);
-    if (draft && draft.id === entryId) {
-      draft.analysis = analysis;
-      renderAiBox();
-    }
-    await renderLog();
+    result = await FoodAPI.analyze(entryId);
+    toast(`Estimated ${fmt(result.calories)} kcal`);
   } catch (err) {
     log.error(err);
     toast(err.message);
-    await renderLog();
+    result = { status: 'error', error: err.message };
+  } finally {
+    analyzing.delete(entryId);
   }
+  if (draft && draft.id === entryId) {
+    draft.analysis = result;
+    renderAiBox();
+  }
+  await renderLog();
 }
 
 els.analyzeBtn.addEventListener('click', () => {
   if (!draft || draft.mode === 'new') return;
-  draft.analysis = { status: 'analyzing' };
+  const id = draft.id;
+  runAnalysis(id);
   renderAiBox();
-  runAnalysis(draft.id);
 });
 
 /* --- save / cancel / delete --- */
@@ -724,20 +760,20 @@ els.editorSave.addEventListener('click', async () => {
     note: els.noteInput.value.trim(),
   };
   const isNew = draft.mode === 'new';
+  const { imageBlob, thumbBlob } = draft;
   els.editorSave.disabled = true;
   els.editorSave.textContent = 'Saving…';
   try {
     if (isNew) {
       toast('Saving meal…', 8000);
-      await FoodAPI.createEntry(record, draft.imageBlob, draft.thumbBlob);
+      await FoodAPI.createEntry(record, imageBlob, thumbBlob);
     } else {
       await FoodAPI.updateEntry(record);
     }
-    const savedId = draft.id;
-    closeEditor();
+    if (draft?.id === record.id) closeEditor();
     toast(isNew ? 'Meal saved. Estimating calories…' : 'Meal saved');
+    if (isNew) runAnalysis(record.id); // fire-and-forget; card updates when done
     await renderLog();
-    if (isNew) runAnalysis(savedId); // fire-and-forget; card updates when done
   } catch (err) {
     log.error(err);
     toast(`Meal not saved: ${err.message}`, 4000);
@@ -765,7 +801,13 @@ els.editorDelete.addEventListener('click', async () => {
 /* ---------- export ---------- */
 
 els.exportBtn.addEventListener('click', async () => {
-  const entries = await FoodAPI.listEntries().catch(() => []);
+  let entries;
+  try {
+    entries = await FoodAPI.listEntries();
+  } catch {
+    toast('Could not load meals to export. Check your connection.', 4000);
+    return;
+  }
   if (!entries.length) { toast('No meals to export yet'); return; }
   toast('Preparing export…', 15000);
   const out = [];
@@ -804,7 +846,26 @@ function blobToDataUrl(blob) {
 
 /* ---------- service worker ---------- */
 
-if ('serviceWorker' in navigator) {
+// On local dev hosts the cache-first worker would keep serving Food Logger on
+// that port after another app takes it over, and would hide local edits.
+// Add ?sw=1 to the URL to test the worker locally anyway.
+const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  || location.hostname.endsWith('.localhost');
+const swForced = new URLSearchParams(location.search).has('sw');
+
+if ('serviceWorker' in navigator && isLocalHost && !swForced) {
+  // Remove our worker and caches left by an earlier visit; leave other apps'
+  // workers on this origin alone.
+  const ourWorker = new URL('sw.js', location.href).href;
+  navigator.serviceWorker.getRegistrations()
+    .then(regs => Promise.all(regs
+      .filter(r => [r.active, r.waiting, r.installing].some(w => w?.scriptURL === ourWorker))
+      .map(r => r.unregister())))
+    .then(() => caches.keys())
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('food-logger-')).map(k => caches.delete(k))))
+    .then(() => log.info('service worker skipped on local host'))
+    .catch(err => log.warn('could not remove old service worker:', err));
+} else if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js')
       .then(reg => log.info('service worker registered, scope:', reg.scope))
@@ -830,6 +891,7 @@ async function init() {
       showView('log');
       renderLog();
     } else if (!s) {
+      resetSignedOutUI();
       showView('auth');
       restoreAuthFormState();
     }
