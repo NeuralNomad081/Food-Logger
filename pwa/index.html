@@ -22,6 +22,7 @@
   <header class="app-header">
     <h1>🍽️ Food Logger</h1>
     <div class="header-actions">
+      <button id="goals-btn" class="icon-btn" title="Daily goals" aria-label="Daily goals" hidden>🎯</button>
       <button id="export-btn" class="icon-btn" title="Export data" aria-label="Export data" hidden>⬇︎</button>
       <button id="signout-btn" class="icon-btn" title="Sign out" aria-label="Sign out" hidden>⎋</button>
     </div>
@@ -77,6 +78,30 @@
       <button class="sheet-option" id="source-gallery">🖼️ Choose from gallery</button>
       <button class="sheet-option cancel" id="source-cancel">Cancel</button>
     </div>
+  </div>
+
+  <!-- Daily goals -->
+  <div id="goals-sheet" class="sheet-backdrop" hidden>
+    <form class="sheet goals-form" id="goals-form">
+      <h2 class="sheet-title">🎯 Daily goals</h2>
+      <p class="muted sheet-hint">Leave a field empty for no goal. Synced to your account.</p>
+      <div class="goals-grid">
+        <label>Calories <span class="muted">kcal</span>
+          <input type="number" name="calories" inputmode="numeric" min="0" max="20000" step="1" placeholder="e.g. 2000">
+        </label>
+        <label>Protein <span class="muted">g</span>
+          <input type="number" name="protein_g" inputmode="numeric" min="0" max="2000" step="1" placeholder="—">
+        </label>
+        <label>Carbs <span class="muted">g</span>
+          <input type="number" name="carbs_g" inputmode="numeric" min="0" max="2000" step="1" placeholder="—">
+        </label>
+        <label>Fat <span class="muted">g</span>
+          <input type="number" name="fat_g" inputmode="numeric" min="0" max="2000" step="1" placeholder="—">
+        </label>
+      </div>
+      <button type="submit" class="primary-btn" id="goals-save">Save goals</button>
+      <button type="button" class="sheet-option cancel" id="goals-cancel">Cancel</button>
+    </form>
   </div>
 
   <!-- Tag editor (new entry + edit existing) -->

@@ -79,6 +79,19 @@ export const FoodAPI = {
     await sb.auth.signOut();
   },
 
+  /* ---------- daily goals ----------
+   * Stored in auth user_metadata so they sync across devices with no schema
+   * change. Shape: { calories, protein_g, carbs_g, fat_g } — each a positive
+   * number or absent. */
+
+  async saveGoals(goals) {
+    return log.time('saveGoals', async () => {
+      const { data, error } = await sb.auth.updateUser({ data: { goals } });
+      assertOk(error, 'saveGoals:');
+      return data.user?.user_metadata?.goals || {};
+    });
+  },
+
   /* ---------- entries ---------- */
 
   async listEntries() {

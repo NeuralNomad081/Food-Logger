@@ -72,6 +72,70 @@ body {
 .day-header:first-child { margin-top: 6px; }
 .day-count { font-weight: 500; }
 
+/* Per-day totals card under each day header */
+.day-summary {
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.day-kcal { font-size: .9rem; }
+.day-kcal strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.day-macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.day-macro {
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.day-pending { font-size: .74rem; color: var(--muted); font-style: italic; }
+
+.progress {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--border);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--green);
+  transition: width .3s ease;
+}
+.progress-fill.over { background: #f59e0b; }
+
+/* Goals sheet */
+.goals-form { max-width: 640px; margin: 0 auto; }
+.sheet-title { font-size: 1.05rem; padding: 4px 2px 0; }
+.sheet-hint { font-size: .82rem; padding: 0 2px 4px; }
+.goals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px; }
+.goals-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: .82rem;
+  font-weight: 700;
+}
+.goals-grid input {
+  width: 100%;
+  padding: 12px;
+  font-size: 16px; /* prevents iOS zoom */
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  outline: none;
+  color: var(--text);
+  font-family: inherit;
+}
+.goals-grid input:focus { border-color: var(--green); }
+
 .entry-card {
   display: flex;
   gap: 12px;
