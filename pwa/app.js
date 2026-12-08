@@ -854,9 +854,13 @@ const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostna
 const swForced = new URLSearchParams(location.search).has('sw');
 
 if ('serviceWorker' in navigator && isLocalHost && !swForced) {
-  // Remove a worker and caches left by an earlier visit.
+  // Remove our worker and caches left by an earlier visit; leave other apps'
+  // workers on this origin alone.
+  const ourWorker = new URL('sw.js', location.href).href;
   navigator.serviceWorker.getRegistrations()
-    .then(regs => Promise.all(regs.map(r => r.unregister())))
+    .then(regs => Promise.all(regs
+      .filter(r => [r.active, r.waiting, r.installing].some(w => w?.scriptURL === ourWorker))
+      .map(r => r.unregister())))
     .then(() => caches.keys())
     .then(keys => Promise.all(keys.filter(k => k.startsWith('food-logger-')).map(k => caches.delete(k))))
     .then(() => log.info('service worker skipped on local host'))
