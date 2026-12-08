@@ -76,7 +76,13 @@ export const FoodAPI = {
 
   async signOut() {
     log.info('signing out');
-    await sb.auth.signOut();
+    const { error } = await sb.auth.signOut();
+    if (error) {
+      // Server unreachable — still end the session on this device.
+      log.warn('global sign-out failed, signing out locally:', error.message);
+      const { error: localErr } = await sb.auth.signOut({ scope: 'local' });
+      assertOk(localErr, 'signOut:');
+    }
   },
 
   /* ---------- daily goals ----------
@@ -159,13 +165,14 @@ export const FoodAPI = {
 
   async deleteEntry(entry) {
     return log.time(`deleteEntry ${entry.id.slice(0, 8)}…`, async () => {
-      const paths = [entry.imagePath, entry.thumbPath].filter(Boolean);
-      if (paths.length) {
-        const { error } = await sb.storage.from(BUCKET).remove(paths);
-        assertOk(error, 'delete images:');
-      }
+      // Row first: if it fails, the entry keeps its photo.
       const { error } = await sb.from('entries').delete().eq('id', entry.id);
       assertOk(error, 'delete row:');
+      const paths = [entry.imagePath, entry.thumbPath].filter(Boolean);
+      if (paths.length) {
+        const { error: rmErr } = await sb.storage.from(BUCKET).remove(paths);
+        if (rmErr) log.warn('entry deleted but images not removed:', rmErr.message, paths);
+      }
     });
   },
 
@@ -212,21 +219,44 @@ export const FoodAPI = {
     const session = await this.getSession();
     if (!session) throw new Error('Not signed in');
     return log.time(`analyze ${entryId.slice(0, 8)}…`, async () => {
-      const res = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ entryId }),
-      });
-      const body = await res.json().catch(() => ({}));
+      let res, body;
+      try {
+        res = await fetch('/api/analyze', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ entryId }),
+        });
+        body = await res.json().catch(() => ({}));
+      } catch (err) {
+        // Offline or the function never answered.
+        await this.markAnalysisFailed(entryId, 'Could not reach the server');
+        throw new Error('Could not reach the server. Check your connection and try again.');
+      }
       if (!res.ok) {
         log.error(`analyze HTTP ${res.status}:`, body.error || '(no body)', body.requestId ? `requestId=${body.requestId}` : '');
-        throw new Error(body.error || `Analysis failed (${res.status})`);
+        const message = body.error || `Analysis failed (${res.status})`;
+        await this.markAnalysisFailed(entryId, message, body.requestId);
+        throw new Error(message);
       }
       log.info(`analysis done: ${body.calories} kcal, confidence=${body.confidence}`);
       return body; // analysis object
     });
+  },
+
+  // Record a failed estimate on the row so it doesn't look pending forever
+  // (the server only writes this itself when the AI call fails). Never
+  // overwrites a finished estimate.
+  async markAnalysisFailed(entryId, message, requestId) {
+    const analysis = { status: 'error', error: String(message).slice(0, 200), failed_at: new Date().toISOString() };
+    if (requestId) analysis.request_id = requestId;
+    const { error } = await sb.from('entries')
+      .update({ analysis })
+      .eq('id', entryId)
+      .neq('analysis->>status', 'done');
+    if (error) log.warn('could not record failed estimate:', error.message);
+    return analysis;
   },
 };
