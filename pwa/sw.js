@@ -1,6 +1,6 @@
 /* Food Logger service worker — cache-first app shell.
  * Bump CACHE_VERSION on every deploy that changes any shell file. */
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const CACHE_NAME = `food-logger-${CACHE_VERSION}`;
 
 const SHELL = [
@@ -43,8 +43,9 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // jsdelivr serves the supabase-js module — cache it so the shell loads offline.
-  const cacheable = url.origin === self.location.origin || url.host === 'cdn.jsdelivr.net';
+  // jsdelivr (supabase-js) and Google Fonts are cached so the shell loads offline.
+  const cacheable = url.origin === self.location.origin
+    || ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.host);
   // Never intercept API calls or Supabase REST/storage/auth — always live.
   if (!cacheable || url.pathname.startsWith('/api/')) return;
 

@@ -91,29 +91,51 @@ function toLocalInputValue(ms) {
   return d.toISOString().slice(0, 16);
 }
 
-function dayLabel(ms) {
+// { key, title, date } for a day heading: "Today" / "Tuesday 8 December".
+function dayParts(ms) {
   const d = new Date(ms);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const day = new Date(d); day.setHours(0, 0, 0, 0);
   const diff = Math.round((today - day) / 86400000);
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const weekday = d.toLocaleDateString(undefined, { weekday: 'long' });
+  const sameYear = d.getFullYear() === today.getFullYear();
+  const date = d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }) });
+  if (diff === 0) return { key: day.toDateString(), title: 'Today', date: `${weekday} ${date}` };
+  if (diff === 1) return { key: day.toDateString(), title: 'Yesterday', date: `${weekday} ${date}` };
+  return { key: day.toDateString(), title: weekday, date };
 }
 
 function timeLabel(ms) {
   return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-const MEAL_EMOJI = { breakfast: '🌅', lunch: '☀️', dinner: '🌙', snack: '🍿' };
+const MEAL_LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
-function analysisLine(analysis) {
-  if (analysis?.status === 'done') {
-    return `🔥 ${Math.round(analysis.calories)} kcal · P ${analysis.protein_g}g · C ${analysis.carbs_g}g · F ${analysis.fat_g}g`;
-  }
-  if (analysis?.status === 'error') return '⚠️ analysis failed — open entry to retry';
-  if (analysis?.status === 'analyzing') return '🔍 analyzing…';
-  return '⏳ awaiting AI analysis';
+const fmt = n => Math.round(n).toLocaleString();
+
+// Small DOM helper: el('div', 'class', 'text' | [children])
+function el(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (Array.isArray(content)) node.append(...content);
+  else if (content != null) node.textContent = content;
+  return node;
+}
+
+// Status copy for an entry whose estimate isn't done.
+function pendingStatus(analysis) {
+  if (analysis?.status === 'error') return { text: 'Estimate failed. Open to try again.', cls: 'error' };
+  return { text: 'Estimating calories…', cls: 'working' };
+}
+
+// "620 kcal  P 24  C 90  F 14" as styled spans.
+function nutritionLine(a) {
+  return el('div', 'meal-nutrition', [
+    el('strong', null, `${fmt(a.calories)} kcal`),
+    el('span', 'm', `P ${fmt(a.protein_g)}`),
+    el('span', 'm', `C ${fmt(a.carbs_g)}`),
+    el('span', 'm', `F ${fmt(a.fat_g)}`),
+  ]);
 }
 
 /* ---------- image processing ---------- */
@@ -188,7 +210,7 @@ function refreshCooldownUI() {
     } else {
       clearInterval(cooldownTimer);
       els.authSend.disabled = false;
-      els.authSend.textContent = sentBefore ? 'Resend login link' : 'Send login link';
+      els.authSend.textContent = sentBefore ? 'Resend sign-in link' : 'Email me a sign-in link';
     }
   };
   tick();
@@ -258,7 +280,7 @@ els.otpForm.addEventListener('submit', async e => {
   } catch (err) {
     log.error('verifyCode:', err);
     els.authStatus.textContent = /expired|invalid/i.test(err.message)
-      ? 'Code invalid or expired — request a new one.'
+      ? 'That code is wrong or expired. Request a new sign-in email.'
       : err.message;
     els.authStatus.hidden = false;
   }
@@ -277,7 +299,7 @@ async function renderLog() {
     entries = await FoodAPI.listEntries();
   } catch (err) {
     log.error(err);
-    toast('Could not load entries — check connection');
+    toast('Could not load meals. Check your connection and reopen the app.', 4000);
     return;
   }
 
@@ -290,24 +312,18 @@ async function renderLog() {
   // Entries arrive newest-first, so consecutive grouping by local day is enough.
   const days = [];
   for (const entry of entries) {
-    const label = dayLabel(entry.timestamp);
-    if (days.at(-1)?.label !== label) days.push({ label, entries: [] });
+    const parts = dayParts(entry.timestamp);
+    if (days.at(-1)?.key !== parts.key) days.push({ ...parts, entries: [] });
     days.at(-1).entries.push(entry);
   }
 
   for (const day of days) {
-    const header = document.createElement('div');
-    header.className = 'day-header';
-    header.textContent = day.label;
-    const count = document.createElement('span');
-    count.className = 'day-count';
-    const n = day.entries.length;
-    count.textContent = ` · ${n} meal${n === 1 ? '' : 's'}`;
-    header.appendChild(count);
-    els.entriesList.append(header, daySummary(day.entries));
-    for (const entry of day.entries) {
-      els.entriesList.appendChild(entryCard(entry, thumbUrls.get(entry.thumbPath)));
-    }
+    const section = el('section', 'day');
+    section.append(...daySummary(day));
+    const list = el('ol', 'meals');
+    for (const entry of day.entries) list.appendChild(mealRow(entry, thumbUrls.get(entry.thumbPath)));
+    section.appendChild(list);
+    els.entriesList.appendChild(section);
   }
 }
 
@@ -322,59 +338,64 @@ function dayTotals(entries) {
   return t;
 }
 
-// Progress bar element; `over` styling once past 100% of goal.
-function progressBar(value, goal) {
-  const bar = document.createElement('div');
-  bar.className = 'progress';
-  const fill = document.createElement('div');
-  fill.className = 'progress-fill' + (value > goal ? ' over' : '');
+function bar(className, value, goal) {
+  const fill = el('div', `${className}-fill${value > goal ? ' over' : ''}`);
   fill.style.width = `${Math.min(100, (value / goal) * 100)}%`;
-  bar.appendChild(fill);
-  return bar;
+  const track = el('div', className, [fill]);
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', String(goal));
+  track.setAttribute('aria-valuenow', String(Math.round(value)));
+  return track;
 }
 
-function daySummary(entries) {
-  const t = dayTotals(entries);
-  const box = document.createElement('div');
-  box.className = 'day-summary';
+// Day heading, calorie total + goal bar, macro row. Returns nodes.
+function daySummary(day) {
+  const t = dayTotals(day.entries);
+  const n = day.entries.length;
+  const nodes = [];
 
-  const kcal = document.createElement('div');
-  kcal.className = 'day-kcal';
-  const big = document.createElement('strong');
-  big.textContent = Math.round(t.calories).toLocaleString();
-  kcal.append('🔥 ', big);
-  const unit = document.createElement('span');
-  unit.className = 'muted';
+  const head = el('header', 'day-head', [
+    el('div', null, [el('h2', 'day-title', day.title), el('p', 'day-date', day.date)]),
+    el('div', 'day-total', [
+      el('span', 'day-kcal', fmt(t.calories)),
+      el('span', 'day-of', goals.calories ? `of ${fmt(goals.calories)} kcal` : 'kcal'),
+    ]),
+  ]);
+  nodes.push(head);
+
+  const status = el('div', 'day-status', [el('span', null, `${n} meal${n === 1 ? '' : 's'}`)]);
   if (goals.calories) {
+    const bigBar = bar('day-bar', t.calories, goals.calories);
+    bigBar.setAttribute('aria-label', 'Calories against daily goal');
+    nodes.push(bigBar);
     const left = Math.round(goals.calories - t.calories);
-    unit.textContent = ` / ${goals.calories.toLocaleString()} kcal · `
-      + (left >= 0 ? `${left.toLocaleString()} left` : `${(-left).toLocaleString()} over`);
-  } else {
-    unit.textContent = ' kcal';
+    status.appendChild(left >= 0
+      ? el('span', 'left', `${fmt(left)} left`)
+      : el('span', 'over', `${fmt(-left)} over`));
   }
-  kcal.appendChild(unit);
-  box.appendChild(kcal);
-  if (goals.calories) box.appendChild(progressBar(t.calories, goals.calories));
+  nodes.push(status);
 
-  const macros = document.createElement('div');
-  macros.className = 'day-macros';
-  for (const [key, label] of [['protein_g', 'P'], ['carbs_g', 'C'], ['fat_g', 'F']]) {
-    const m = document.createElement('div');
-    m.className = 'day-macro';
-    const val = Math.round(t[key]);
-    m.textContent = goals[key] ? `${label} ${val}/${goals[key]}g` : `${label} ${val}g`;
-    if (goals[key]) m.appendChild(progressBar(t[key], goals[key]));
+  const macros = el('div', 'day-macros');
+  for (const [key, name] of [['protein_g', 'Protein'], ['carbs_g', 'Carbs'], ['fat_g', 'Fat']]) {
+    const val = el('span', 'macro-val', `${fmt(t[key])}`);
+    const line = goals[key]
+      ? [val, el('span', 'macro-goal', ` / ${goals[key]} g`)]
+      : [val, el('span', 'macro-goal', ' g')];
+    const m = el('div', 'macro', [el('span', 'macro-name', name), ...line]);
+    if (goals[key]) {
+      const b = bar('macro-bar', t[key], goals[key]);
+      b.setAttribute('aria-label', `${name} against daily goal`);
+      m.appendChild(b);
+    }
     macros.appendChild(m);
   }
-  box.appendChild(macros);
+  nodes.push(macros);
 
   if (t.pending) {
-    const p = document.createElement('div');
-    p.className = 'day-pending';
-    p.textContent = `+ ${t.pending} meal${t.pending === 1 ? '' : 's'} not analyzed yet`;
-    box.appendChild(p);
+    nodes.push(el('p', 'day-pending', `${t.pending} meal${t.pending === 1 ? '' : 's'} not counted yet`));
   }
-  return box;
+  return nodes;
 }
 
 /* ---------- goals sheet ---------- */
@@ -405,7 +426,7 @@ els.goalsForm.addEventListener('submit', async e => {
   try {
     goals = sanitizeGoals(await FoodAPI.saveGoals(next));
     els.goalsSheet.hidden = true;
-    toast('Goals saved ✓');
+    toast('Goals saved');
     await renderLog();
   } catch (err) {
     log.error(err);
@@ -415,61 +436,47 @@ els.goalsForm.addEventListener('submit', async e => {
   }
 });
 
-function entryCard(entry, thumbUrl) {
-  const card = document.createElement('div');
-  card.className = 'entry-card';
+function mealRow(entry, thumbUrl) {
+  const row = el('li', 'meal');
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.setAttribute('aria-label', `Edit ${MEAL_LABEL[entry.meal] || 'meal'} at ${timeLabel(entry.timestamp)}`);
 
-  const thumb = document.createElement('img');
-  thumb.className = 'entry-thumb';
-  if (thumbUrl) thumb.src = thumbUrl;
-  thumb.alt = 'Meal photo';
-  thumb.loading = 'lazy';
-  thumb.addEventListener('click', e => {
+  const time = el('time', 'meal-time', timeLabel(entry.timestamp));
+  time.dateTime = new Date(entry.timestamp).toISOString();
+
+  const photo = el('button', 'meal-photo');
+  photo.type = 'button';
+  photo.setAttribute('aria-label', 'View photo full size');
+  if (thumbUrl) {
+    const img = el('img');
+    img.src = thumbUrl;
+    img.alt = '';
+    img.loading = 'lazy';
+    photo.appendChild(img);
+  }
+  photo.addEventListener('click', e => {
     e.stopPropagation();
     openLightbox(entry.imagePath);
   });
 
-  const info = document.createElement('div');
-  info.className = 'entry-info';
-
-  const top = document.createElement('div');
-  top.className = 'entry-top';
-  const badge = document.createElement('span');
-  badge.className = `meal-badge meal-${entry.meal}`;
-  badge.textContent = `${MEAL_EMOJI[entry.meal] || ''} ${entry.meal}`;
-  const time = document.createElement('span');
-  time.className = 'entry-time';
-  time.textContent = timeLabel(entry.timestamp);
-  top.append(badge, time);
-  info.appendChild(top);
-
-  if (entry.tags.length) {
-    const tags = document.createElement('div');
-    tags.className = 'entry-tags';
-    for (const t of entry.tags) {
-      const chip = document.createElement('span');
-      chip.className = 'tag-chip';
-      chip.textContent = t;
-      tags.appendChild(chip);
-    }
-    info.appendChild(tags);
+  const body = el('div', 'meal-body', [el('div', 'meal-name', MEAL_LABEL[entry.meal] || entry.meal)]);
+  if (entry.tags.length) body.appendChild(el('div', 'meal-tags', entry.tags.join(', ')));
+  if (entry.note) body.appendChild(el('div', 'meal-note', entry.note));
+  if (entry.analysis?.status === 'done') {
+    body.appendChild(nutritionLine(entry.analysis));
+  } else {
+    const s = pendingStatus(entry.analysis);
+    body.appendChild(el('div', `meal-status ${s.cls}`, s.text));
   }
 
-  if (entry.note) {
-    const note = document.createElement('div');
-    note.className = 'entry-note';
-    note.textContent = entry.note;
-    info.appendChild(note);
-  }
-
-  const ai = document.createElement('div');
-  ai.className = 'entry-ai' + (entry.analysis?.status === 'done' ? ' done' : '');
-  ai.textContent = analysisLine(entry.analysis);
-  info.appendChild(ai);
-
-  card.append(thumb, info);
-  card.addEventListener('click', () => openEditor('edit', entry));
-  return card;
+  row.append(time, photo, body);
+  const open = () => openEditor('edit', entry);
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', e => {
+    if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); }
+  });
+  return row;
 }
 
 /* ---------- lightbox ---------- */
@@ -481,7 +488,7 @@ async function openLightbox(imagePath) {
     els.lightboxImg.src = urls.get(imagePath);
     els.lightbox.hidden = false;
   } catch {
-    toast('Could not load image');
+    toast('Could not load the photo. Check your connection.');
   }
 }
 els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
@@ -511,7 +518,7 @@ async function onFilePicked(input) {
     openEditor('new', null, { imageBlob, thumbBlob });
   } catch (err) {
     log.error(err);
-    toast('Could not read that image');
+    toast('Could not read that photo. Try a JPEG or PNG.');
   }
 }
 els.cameraInput.addEventListener('change', () => onFilePicked(els.cameraInput));
@@ -529,7 +536,7 @@ async function openEditor(mode, entry, blobs) {
       }
     : { mode, ...structuredClone(entry), existing: entry };
 
-  els.editorTitle.textContent = mode === 'new' ? 'New Meal' : 'Edit Meal';
+  els.editorTitle.textContent = mode === 'new' ? 'New meal' : 'Edit meal';
   els.editorDelete.hidden = mode === 'new';
   els.noteInput.value = draft.note;
   els.timeInput.value = toLocalInputValue(draft.timestamp);
@@ -553,24 +560,35 @@ async function openEditor(mode, entry, blobs) {
 
 function renderAiBox() {
   const a = draft?.analysis;
-  els.analyzeBtn.hidden = draft?.mode === 'new';
+  els.analyzeBtn.hidden = draft?.mode === 'new' || a?.status === 'analyzing';
   els.aiFoods.hidden = true;
+  els.aiSummary.innerHTML = '';
   if (draft?.mode === 'new') {
-    els.aiSummary.innerHTML = '🤖 Calories &amp; macros: <em>analyzed automatically after saving</em>.';
+    els.aiSummary.textContent = 'Calories and macros are estimated from the photo after you save.';
     return;
   }
-  els.aiSummary.textContent = analysisLine(a);
-  if (a?.status === 'done') {
-    els.aiSummary.textContent += ` · confidence: ${a.confidence}`;
-    if (a.foods?.length) {
-      els.aiFoods.innerHTML = '';
-      for (const f of a.foods) {
-        const row = document.createElement('div');
-        row.textContent = `• ${f.name}${f.quantity ? ` (${f.quantity})` : ''} — ${Math.round(f.calories)} kcal`;
-        els.aiFoods.appendChild(row);
-      }
-      els.aiFoods.hidden = false;
+  if (a?.status === 'analyzing') {
+    els.aiSummary.textContent = 'Estimating calories…';
+    return;
+  }
+  if (a?.status !== 'done') {
+    els.aiSummary.textContent = pendingStatus(a).text.replace('Open to try again.', 'Try again below.');
+    return;
+  }
+  els.aiSummary.append(
+    el('span', 'ai-kcal', `${fmt(a.calories)} kcal`),
+    el('span', 'ai-macros', `Protein ${fmt(a.protein_g)} g, carbs ${fmt(a.carbs_g)} g, fat ${fmt(a.fat_g)} g`),
+    el('span', null, `. Estimate confidence: ${a.confidence}.`),
+  );
+  if (a.foods?.length) {
+    els.aiFoods.innerHTML = '';
+    for (const f of a.foods) {
+      els.aiFoods.append(
+        el('div', null, [f.name, f.quantity ? el('span', 'q', ` ${f.quantity}`) : '']),
+        el('div', 'k', `${fmt(f.calories)} kcal`),
+      );
     }
+    els.aiFoods.hidden = false;
   }
 }
 
@@ -612,6 +630,7 @@ function removeTag(tag) {
 
 function renderSelectedTags() {
   els.selectedTags.innerHTML = '';
+  els.tagInput.placeholder = draft.tags.length ? 'Add another' : 'dal, rice, salad';
   for (const tag of draft.tags) {
     const chip = document.createElement('span');
     chip.className = 'selected-tag';
@@ -669,7 +688,7 @@ els.tagBox.addEventListener('click', () => els.tagInput.focus());
 async function runAnalysis(entryId) {
   try {
     const analysis = await FoodAPI.analyze(entryId);
-    toast(`✨ ${Math.round(analysis.calories)} kcal estimated`);
+    toast(`Estimated ${fmt(analysis.calories)} kcal`);
     if (draft && draft.id === entryId) {
       draft.analysis = analysis;
       renderAiBox();
@@ -706,38 +725,40 @@ els.editorSave.addEventListener('click', async () => {
   };
   const isNew = draft.mode === 'new';
   els.editorSave.disabled = true;
+  els.editorSave.textContent = 'Saving…';
   try {
     if (isNew) {
-      toast('Uploading…', 8000);
+      toast('Saving meal…', 8000);
       await FoodAPI.createEntry(record, draft.imageBlob, draft.thumbBlob);
     } else {
       await FoodAPI.updateEntry(record);
     }
     const savedId = draft.id;
     closeEditor();
-    toast('Saved ✓');
+    toast(isNew ? 'Meal saved. Estimating calories…' : 'Meal saved');
     await renderLog();
     if (isNew) runAnalysis(savedId); // fire-and-forget; card updates when done
   } catch (err) {
     log.error(err);
-    toast(`Save failed: ${err.message}`, 4000);
+    toast(`Meal not saved: ${err.message}`, 4000);
   } finally {
     els.editorSave.disabled = false;
+    els.editorSave.textContent = 'Save';
   }
 });
 
 els.editorCancel.addEventListener('click', closeEditor);
 
 els.editorDelete.addEventListener('click', async () => {
-  if (!confirm('Delete this meal entry? This cannot be undone.')) return;
+  if (!confirm('Delete this meal and its photo? This can’t be undone.')) return;
   try {
     await FoodAPI.deleteEntry(draft.existing);
     closeEditor();
-    toast('Deleted');
+    toast('Meal deleted');
     await renderLog();
   } catch (err) {
     log.error(err);
-    toast(`Delete failed: ${err.message}`, 4000);
+    toast(`Meal not deleted: ${err.message}`, 4000);
   }
 });
 
@@ -745,7 +766,7 @@ els.editorDelete.addEventListener('click', async () => {
 
 els.exportBtn.addEventListener('click', async () => {
   const entries = await FoodAPI.listEntries().catch(() => []);
-  if (!entries.length) { toast('Nothing to export'); return; }
+  if (!entries.length) { toast('No meals to export yet'); return; }
   toast('Preparing export…', 15000);
   const out = [];
   for (const e of entries) {
@@ -769,7 +790,7 @@ els.exportBtn.addEventListener('click', async () => {
   a.download = `food-log-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  toast('Export ready ✓');
+  toast('Export downloaded');
 });
 
 function blobToDataUrl(blob) {
