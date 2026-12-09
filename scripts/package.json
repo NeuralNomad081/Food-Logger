@@ -1,0 +1,6 @@
+{
+  "name": "food-logger-scripts",
+  "private": true,
+  "type": "module",
+  "description": "One-off data import scripts (not deployed)."
+}

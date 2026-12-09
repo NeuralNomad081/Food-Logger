@@ -69,6 +69,87 @@ create policy "meals_delete_own" on storage.objects
   for delete to authenticated
   using (bucket_id = 'meals' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
+-- Barcodes of packaged products in the meal (looked up on Open Food Facts).
+alter table public.entries add column if not exists barcodes text[] not null default '{}';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'entries_barcodes_max') then
+    alter table public.entries
+      add constraint entries_barcodes_max check (cardinality(barcodes) <= 5);
+  end if;
+end $$;
+
+-- ============ foods (nutrition reference) ============
+-- Per-100 g values from USDA FoodData Central (fndds, sr_legacy), the
+-- Indian Nutrient Databank (indb), IFCT 2017 (ifct) and Open Food Facts
+-- (off). Loaded by scripts/import-foods.mjs; the API also caches barcode
+-- lookups here. Read-only for users; only the service role writes.
+
+create extension if not exists pg_trgm with schema extensions;
+
+create table if not exists public.foods (
+  id          text primary key,                -- '<source>:<source_id>'
+  source      text not null check (source in ('fndds', 'sr_legacy', 'indb', 'ifct', 'off')),
+  source_id   text not null,
+  name        text not null,
+  brand       text,
+  calories    numeric not null,
+  protein_g   numeric not null default 0,
+  carbs_g     numeric not null default 0,
+  fat_g       numeric not null default 0,
+  serving_g   numeric,
+  search_text text generated always as (lower(name || coalesce(' ' || brand, ''))) stored,
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists foods_search_trgm_idx
+  on public.foods using gin (search_text extensions.gin_trgm_ops);
+
+alter table public.foods enable row level security;
+
+drop policy if exists "foods_select_all" on public.foods;
+create policy "foods_select_all" on public.foods
+  for select to authenticated using (true);
+
+-- Best matches for q, optionally limited to some sources. score is trigram
+-- word similarity (how well q matches part of the name; the API's match
+-- threshold applies to it). Ranking adds whole-name similarity so that
+-- "Rice, white, cooked" prefers "..., cooked" over "..., raw" when both
+-- contain "rice, white"; remaining ties go to the shorter, more generic name.
+-- plpgsql so it can lower the %> threshold for its own transaction: the
+-- Supabase postgres role may not attach that setting to a function.
+drop function if exists public.search_foods(text, int, text[]);
+create function public.search_foods(q text, n int default 8, sources text[] default null)
+returns table (
+  id text, source text, name text, brand text,
+  calories numeric, protein_g numeric, carbs_g numeric, fat_g numeric,
+  serving_g numeric, score real
+)
+language plpgsql stable security invoker
+set search_path = ''
+as $$
+declare
+  lq text := lower(btrim(coalesce(q, '')));
+begin
+  if lq = '' then return; end if;
+  -- Threshold for the indexable %> filter, for this transaction only.
+  perform pg_catalog.set_config('pg_trgm.word_similarity_threshold', '0.3', true);
+  return query
+    select f.id, f.source, f.name, f.brand,
+           f.calories, f.protein_g, f.carbs_g, f.fat_g, f.serving_g,
+           extensions.word_similarity(lq, f.search_text) as score
+    from public.foods f
+    where f.search_text operator(extensions.%>) lq
+      and (sources is null or f.source = any (sources))
+    order by extensions.word_similarity(lq, f.search_text)
+             + extensions.similarity(lq, f.search_text) desc,
+             length(f.name) asc
+    limit least(greatest(coalesce(n, 8), 1), 20);
+end;
+$$;
+
+revoke execute on function public.search_foods(text, int, text[]) from public, anon;
+grant execute on function public.search_foods(text, int, text[]) to authenticated, service_role;
+
 -- ============ hardening ============
 -- Supabase's auto-RLS event-trigger handler; API roles never call it directly.
 do $$ begin
