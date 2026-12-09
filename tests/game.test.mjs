@@ -559,3 +559,28 @@ test('replay: a cheat day within the ceiling but under 90% protein is a miss and
   assert.equal(r.bank, 0);
   assert.ok(!r.badges.has('treat_day'));
 });
+
+test('flat days keep the base goal on training days', () => {
+  const rows = [{ day: '2026-12-15', workouts: [{ id: 'w', start_time: '2026-12-15T08:00:00Z', burn_kcal: 500 }] }];
+  const r = replay(daysOf('2026-12-01', 19), H, at('2026-12-20'),
+    { activityRows: rows, activityFrom: '2026-12-10', flatFrom: '2026-12-10' });
+  assert.equal(r.targets.get('2026-12-15').goals.calories, 2000);
+  assert.equal(r.targets.get('2026-12-15').delta, 0);
+  assert.equal(r.bank, 500);
+});
+
+test('flat_from does not re-judge earlier days', () => {
+  const rows = [{ day: '2026-12-05', workouts: [{ id: 'w', start_time: '2026-12-05T08:00:00Z', burn_kcal: 500 }] }];
+  const opts = { activityRows: rows, activityFrom: '2026-12-01', fallbackUsual: 0 };
+  const before = replay(daysOf('2026-12-01', 19), H, at('2026-12-20'), opts);
+  const after = replay(daysOf('2026-12-01', 19), H, at('2026-12-20'), { ...opts, flatFrom: '2026-12-10' });
+  for (let k = '2026-12-01'; k < '2026-12-10'; k = addDays(k, 1)) assert.equal(after.days.get(k), before.days.get(k));
+  assert.equal(after.targets.get('2026-12-05').delta, before.targets.get('2026-12-05').delta);
+});
+
+test('today.burn sums today workouts', () => {
+  const rows = [{ day: '2026-12-20', workouts: [{ id: 'a', start_time: '2026-12-20T07:00:00Z', burn_kcal: 200 }, { id: 'b', start_time: '2026-12-20T09:00:00Z', burn_kcal: 150 }] }];
+  const r = replay([], H, at('2026-12-20'), { activityRows: rows, activityFrom: '2026-12-01', flatFrom: '2026-12-01' });
+  assert.equal(r.today.burn, 350);
+  assert.equal(r.today.adjust, null);
+});

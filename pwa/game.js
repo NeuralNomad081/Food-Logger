@@ -29,6 +29,12 @@
  *   base goal) and protein met is 'cheat' (streak kept, not grown); else a
  *   miss. Cheat or miss spends the token and empties the bank; a cheat day
  *   still unresolved holds them until it is judged (a hit refunds).
+ *
+ * Flat targets (docs/superpowers/specs/2026-12-09-meal-guidance-flat-target-design.md),
+ * for days on or after opts.flatFrom (earlier days keep the rules above):
+ * - Workouts no longer move the target: it is the base goal every day.
+ * - Every session's full burn is deposited in the bank (nothing eaten back).
+ * - The strong-week token still counts usual sessions per week (usualForWeek).
  */
 import { NUTRIENT_KEYS } from './nutrition.js';
 import { localDayKey, addDays } from './ui.js';
@@ -147,17 +153,19 @@ export function levelForXp(xp) {
 
 // Per-day targets, training plan and bank for the replay. With no
 // activityFrom every day keeps its base goals and nothing is deposited.
-function activityModel(history, { activityRows = [], activityFrom = null, fallbackActivity = null, fallbackUsual = null }) {
+function activityModel(history, { activityRows = [], activityFrom = null, flatFrom = null, fallbackActivity = null, fallbackUsual = null }) {
   const firstKey = history?.length ? history[0].from : null;
   const usualForWeek = monday =>
     usualSessions(goalsForDay(history, firstKey && monday < firstKey ? firstKey : monday), fallbackActivity, fallbackUsual);
-  const plans = activityFrom ? planDays(activityRows, usualForWeek) : new Map();
+  const plans = activityFrom ? planDays(activityRows, usualForWeek, flatFrom) : new Map();
   const applies = key => !!activityFrom && key >= activityFrom;
+  const isFlat = key => !!flatFrom && key >= flatFrom;
 
   // -> { goals, delta, reason, base } (delta 0, reason null before activityFrom)
   const target = key => {
     const base = goalsForDay(history, key);
     if (!applies(key)) return { goals: base, delta: 0, reason: null, base };
+    if (isFlat(key)) return { goals: base, delta: 0, reason: 'flat', base };
     return { ...adjustTargets(base, plans.get(key), usualForWeek(weekStart(key))), base };
   };
 
@@ -187,7 +195,7 @@ function activityModel(history, { activityRows = [], activityFrom = null, fallba
       ? t.goals.calories + Math.min(bank, CHEAT_CAP * t.base.calories)
       : null;
 
-  return { activityFrom, applies, usualForWeek, target, sessionsInWeek, bankAt, cheatCeiling, plans };
+  return { activityFrom, applies, isFlat, usualForWeek, target, sessionsInWeek, bankAt, cheatCeiling, plans };
 }
 
 const cheatReason = (tokens, need, bank) =>
@@ -195,7 +203,7 @@ const cheatReason = (tokens, need, bank) =>
 
 /* ---------- the replay ---------- */
 
-// opts: { activityRows, activityFrom, fallbackUsual (number, beats fallbackActivity), fallbackActivity, cheatDays: [{ day }] }
+// opts: { activityRows, activityFrom, flatFrom, fallbackUsual (number, beats fallbackActivity), fallbackActivity, cheatDays: [{ day }] }
 export function replay(entries, history, now, opts = {}) {
   const todayKey = localDayKey(now);
   const tomorrowKey = addDays(todayKey, 1);
@@ -285,6 +293,8 @@ export function replay(entries, history, now, opts = {}) {
   const todayTotals = dayTotals(todayEntries);
   const tToday = model.target(todayKey);
   const tTomorrow = model.target(tomorrowKey);
+  const todayBurn = (opts.activityRows || []).reduce((sum, r) => r.day !== todayKey ? sum
+    : sum + (r.workouts || []).reduce((n, w) => n + (Number(w.burn_kcal) || 0), 0), 0);
   const bankToday = model.bankAt(todayKey, lastSpend);
   const todayCeiling = cheatDays.has(todayKey) ? model.cheatCeiling(tToday, tokens, bankToday) : null;
   // A valid cheat today spends the bank, so tomorrow starts from empty.
@@ -307,7 +317,7 @@ export function replay(entries, history, now, opts = {}) {
   // Workout id -> true for a usual session, false for an extra one, as judged.
   const sessionUsual = new Map();
   for (const [day, d] of model.plans) {
-    if (!model.applies(day)) continue;
+    if (!model.applies(day) || model.isFlat(day)) continue;
     for (const x of d.sessions) sessionUsual.set(x.id, x.usual);
   }
 
@@ -329,8 +339,9 @@ export function replay(entries, history, now, opts = {}) {
     streak, streakHigh, best, freezes, days, firstKey,
     today: {
       key: todayKey, status, totals: todayTotals, goals: tToday.goals,
-      adjust: model.applies(todayKey) ? { delta: tToday.delta, reason: tToday.reason } : null,
+      adjust: model.applies(todayKey) && !model.isFlat(todayKey) ? { delta: tToday.delta, reason: tToday.reason } : null,
       cheat: todayCeiling !== null ? { ceiling: todayCeiling } : null,
+      burn: todayBurn,
     },
     xp, level: lv.level, levelInto: lv.into, levelNeeded: lv.needed,
     badges, mealsLogged: entries.length,

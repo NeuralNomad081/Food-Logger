@@ -103,3 +103,14 @@ test('adjustTargets: no calorie goal', () => {
   assert.equal(r.goals, g);
   assert.equal(r.delta, 0);
 });
+
+test('planDays deposits 100 % of every session on or after flatFrom', () => {
+  const rows = [
+    { day: '2026-12-07', workouts: [wk('a', '2026-12-07T08:00:00Z', 400)] },
+    { day: '2026-12-10', workouts: [wk('b', '2026-12-10T08:00:00Z', 300)] },
+  ];
+  const plan = planDays(rows, () => 1, '2026-12-10');
+  assert.equal(plan.get('2026-12-07').deposit, 0);   // usual, before flat
+  assert.equal(plan.get('2026-12-10').deposit, 300); // flat: all of it
+  assert.equal(plan.get('2026-12-10').eatBack, 0);
+});

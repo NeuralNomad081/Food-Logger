@@ -30,7 +30,9 @@ const timeOf = t => (typeof t === 'number' ? t : new Date(t).getTime());
 
 // rows: [{ day, workouts: [{ id, start_time, burn_kcal }] }]
 // -> Map<dayKey, { usual, extra, eatBack, deposit, sessions: [{ id, usual }] }>
-export function planDays(rows, usualForWeek) {
+// From flatFrom (a day key) every session deposits its whole burn and eats
+// none back; earlier days keep the usual/extra rules.
+export function planDays(rows, usualForWeek, flatFrom = null) {
   const weeks = new Map();
   for (const row of rows || []) {
     for (const w of row.workouts || []) {
@@ -48,7 +50,10 @@ export function planDays(rows, usualForWeek) {
       let d = plan.get(s.day);
       if (!d) plan.set(s.day, d = { usual: 0, extra: 0, eatBack: 0, deposit: 0, sessions: [] });
       d.sessions.push({ id: s.id, usual: isUsual });
+      const flat = !!flatFrom && s.day >= flatFrom;
+      if (flat) d.deposit += Math.round(s.burn);
       if (isUsual) { d.usual++; return; }
+      if (flat) { d.extra++; return; }
       const back = Math.round(EARN_BACK * s.burn);
       d.extra++;
       d.eatBack += back;
