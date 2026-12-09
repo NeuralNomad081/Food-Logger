@@ -1,6 +1,6 @@
 # Flat daily target, exact meal plans and next-meal guidance
 
-Date: 2026-12-09. Status: draft, awaiting approval (builder check done).
+Date: 2026-12-09. Status: approved 2026-12-09.
 
 Supersedes the "Daily targets" part of
 [2026-12-09-activity-targets-cheat-days-design.md](2026-12-09-activity-targets-cheat-days-design.md)
