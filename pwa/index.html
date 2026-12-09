@@ -333,6 +333,20 @@
     </div>
   </div>
 
+  <!-- First-run onboarding (onboarding.js) -->
+  <div id="onboarding" class="onboarding" role="dialog" aria-modal="true" aria-label="Set up Food Logger" hidden>
+    <div class="ob-top">
+      <button type="button" class="icon-btn ob-back" id="ob-back" aria-label="Back"><svg class="icon"><use href="#i-prev"/></svg></button>
+      <div class="ob-progress" id="ob-progress" role="progressbar" aria-label="Setup progress" aria-valuemin="0" aria-valuemax="8"><div class="ob-progress-fill" id="ob-progress-fill"></div></div>
+      <button type="button" class="text-btn ob-skip" id="ob-skip">Skip</button>
+    </div>
+    <div class="ob-body" id="ob-body"></div>
+    <div class="ob-foot" id="ob-foot">
+      <p class="ob-hint" id="ob-hint" role="status" hidden></p>
+      <button type="button" class="primary-btn" id="ob-next">Continue</button>
+    </div>
+  </div>
+
   <!-- Full image lightbox -->
   <div id="lightbox" class="lightbox" hidden>
     <img id="lightbox-img" alt="Meal photo, full size">

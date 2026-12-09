@@ -7,7 +7,8 @@ import { isValidBarcode, decodeBarcodeFromFile } from './barcode.js';
 import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
-import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
+import { initPlanner, renderPlan, closePlanEditor, openPlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
+import { initOnboarding, openOnboarding, needsOnboarding, closeOnboardingSilently } from './onboarding.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
 import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
@@ -383,6 +384,7 @@ els.signoutBtn.addEventListener('click', async () => {
 
 // Drop everything belonging to the signed-out user.
 function resetSignedOutUI() {
+  closeOnboardingSilently();
   closeEditor();
   closePlanEditor();
   for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
@@ -1397,6 +1399,26 @@ initPlanner({
   openCalc,
 });
 
+initOnboarding({
+  goalHistoryWith,
+  onSaved(meta) {
+    applyMetadata(meta);
+    refreshPlanEditor();
+    refresh();
+  },
+  onSkipped: applyMetadata,
+  // Where onboarding ends: the Diary, with the AI meal planner on top if asked.
+  land(wantPlan) {
+    setTab('diary');
+    if (wantPlan) openPlanEditor('ai');
+  },
+});
+
+// New accounts (no profile, never onboarded) get the first-run flow.
+function maybeOnboard(user) {
+  if (needsOnboarding(user?.user_metadata || {})) openOnboarding();
+}
+
 /* ---------- init ---------- */
 
 async function init() {
@@ -1413,6 +1435,7 @@ async function init() {
     applyMetadata(s?.user?.user_metadata);
     if (s && !wasSignedIn) {
       showView('app');
+      maybeOnboard(s.user);
       refresh().then(afterSignIn);
     } else if (!s) {
       resetSignedOutUI();
@@ -1423,6 +1446,7 @@ async function init() {
   if (session) {
     applyMetadata(session.user?.user_metadata);
     showView('app');
+    maybeOnboard(session.user);
     refresh().then(afterSignIn);
   } else {
     showView('auth');

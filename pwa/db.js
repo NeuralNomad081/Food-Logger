@@ -117,15 +117,23 @@ export const FoodAPI = {
 
   // Goals, profile (goal calculator inputs) and time zone in one update.
   // updateUser merges top-level metadata keys, so others are kept.
-  async saveProfile(profile, goals, goalHistory) {
+  // extra: more top-level keys to write in the same update (onboarded_at).
+  async saveProfile(profile, goals, goalHistory, extra = {}) {
     return log.time('saveProfile', async () => {
-      const data = { profile };
+      const data = { ...extra, profile };
       if (goals) data.goals = goals;
       if (goalHistory) data.goal_history = goalHistory;
       const { data: res, error } = await sb.auth.updateUser({ data });
       assertOk(error, 'saveProfile:');
       return res.user?.user_metadata || {};
     });
+  },
+
+  // Onboarding was finished or skipped; it isn't shown again.
+  async markOnboarded() {
+    const { data: res, error } = await sb.auth.updateUser({ data: { onboarded_at: new Date().toISOString() } });
+    assertOk(error, 'markOnboarded:');
+    return res.user?.user_metadata || {};
   },
 
   // The nightly review runs at 11 PM in this zone.
