@@ -112,7 +112,8 @@ create policy "foods_select_all" on public.foods
 
 -- Best matches for q, optionally limited to some sources. score is trigram
 -- word similarity (how well q matches part of the name; the API's match
--- threshold applies to it). Ranking adds whole-name similarity so that
+-- threshold applies to it); name_score is whole-name similarity, which the
+-- API also requires for recipes so "egg" doesn't match "egg curry". Ranking adds whole-name similarity so that
 -- "Rice, white, cooked" prefers "..., cooked" over "..., raw" when both
 -- contain "rice, white"; remaining ties go to the shorter, more generic name.
 -- plpgsql so it can lower the %> threshold for its own transaction: the
@@ -122,7 +123,7 @@ create function public.search_foods(q text, n int default 8, sources text[] defa
 returns table (
   id text, source text, name text, brand text,
   calories numeric, protein_g numeric, carbs_g numeric, fat_g numeric,
-  serving_g numeric, score real
+  serving_g numeric, score real, name_score real
 )
 language plpgsql stable security invoker
 set search_path = ''
@@ -136,7 +137,8 @@ begin
   return query
     select f.id, f.source, f.name, f.brand,
            f.calories, f.protein_g, f.carbs_g, f.fat_g, f.serving_g,
-           extensions.word_similarity(lq, f.search_text) as score
+           extensions.word_similarity(lq, f.search_text) as score,
+           extensions.similarity(lq, f.search_text) as name_score
     from public.foods f
     where f.search_text operator(extensions.%>) lq
       and (sources is null or f.source = any (sources))

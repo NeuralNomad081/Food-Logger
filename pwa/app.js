@@ -640,8 +640,8 @@ function renderAiBox() {
   );
   if (a.foods?.length) {
     els.aiFoods.innerHTML = '';
-    // Foods from before database lookups have no per100: show them read-only.
-    const editable = a.foods.some(f => f.per100);
+    // Foods from before database lookups have no source: show them read-only.
+    const editable = a.foods.some(f => 'source' in f);
     els.aiFoods.classList.toggle('editable', editable);
     a.foods.forEach((f, i) => els.aiFoods.append(editable ? foodRow(f, i) : legacyFoodRow(f)));
     const credits = [...new Set(a.foods.map(f => SOURCE_CREDITS[f.source]).filter(Boolean))];
@@ -950,6 +950,7 @@ async function runAnalysis(entryId) {
 els.analyzeBtn.addEventListener('click', () => {
   if (!draft || draft.mode === 'new') return;
   const id = draft.id;
+  draft.analysisDirty = false; // the new estimate replaces any unsaved edits
   runAnalysis(id);
   renderAiBox();
 });
@@ -982,7 +983,10 @@ els.editorSave.addEventListener('click', async () => {
       await FoodAPI.createEntry(record, imageBlob, thumbBlob);
     } else {
       await FoodAPI.updateEntry(record);
-      if (editedAnalysis && !reestimate) await FoodAPI.saveAnalysis(record.id, editedAnalysis);
+      // Skip when an estimate is running: it would race the fresh result.
+      if (editedAnalysis && !reestimate && !analyzing.has(record.id)) {
+        await FoodAPI.saveAnalysis(record.id, editedAnalysis);
+      }
     }
     if (draft?.id === record.id) closeEditor();
     toast(isNew || reestimate ? 'Meal saved. Estimating calories…' : 'Meal saved');

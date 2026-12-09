@@ -8,12 +8,29 @@
 import { clampGrams, scaleFood, NUTRIENT_KEYS } from '../nutrition.js';
 
 export const MATCH_THRESHOLD = 0.45;
+// Recipes must also resemble the food as a whole name: word similarity
+// alone scores "Egg" inside "Egg curry" at 1.0.
+export const RECIPE_MIN_NAME_SCORE = 0.55;
+// A match whose kcal/100 g is this many times off the model's own estimate
+// is treated as the wrong food (raw vs cooked, dry vs prepared).
+export const MAX_KCAL_RATIO = 2.5;
 
 const GENERIC_SOURCES = ['fndds', 'sr_legacy', 'ifct'];
 const round1 = x => Math.round(x * 10) / 10;
 
 export function pickMatch(candidates) {
   return candidates.find(c => c && c.score >= MATCH_THRESHOLD) ?? null;
+}
+
+// Does the match's energy density agree, roughly, with the model's estimate?
+export function isPlausible(item, match) {
+  const g = clampGrams(item.grams);
+  const kcal = Number(item.calories);
+  if (!g || !(kcal > 0)) return true; // nothing to compare against
+  const implied = kcal * 100 / g;
+  const db = Number(match.calories) || 0;
+  if (Math.max(implied, db) < 40) return true; // both near zero (water, tea)
+  return Math.max(implied, db) / Math.max(Math.min(implied, db), 1) <= MAX_KCAL_RATIO;
 }
 
 function nutrients(src) {
@@ -59,14 +76,20 @@ async function topMatch(supabase, q, sources, name, log) {
 async function findMatch(supabase, item, products, log) {
   const product = Number.isInteger(item.product) ? products[item.product - 1] : null;
   if (product) return { ...product, score: 1 };
-  const searches = [
-    item.brand ? () => topMatch(supabase, `${item.brand} ${item.name}`, ['off'], item.name, log) : null,
-    () => topMatch(supabase, item.name, ['indb'], item.name, log),
-    () => topMatch(supabase, item.usda_query || item.name, GENERIC_SOURCES, item.name, log),
+  const tiers = [
+    item.brand ? { q: `${item.brand} ${item.name}`, sources: ['off'] } : null,
+    { q: item.name, sources: ['indb'], minNameScore: RECIPE_MIN_NAME_SCORE },
+    { q: item.usda_query || item.name, sources: GENERIC_SOURCES },
   ].filter(Boolean);
-  for (const search of searches) {
-    const match = pickMatch([await search()]);
-    if (match) return match;
+  for (const tier of tiers) {
+    const match = pickMatch([await topMatch(supabase, tier.q, tier.sources, item.name, log)]);
+    if (!match) continue;
+    if (tier.minNameScore && !((match.name_score ?? 0) >= tier.minNameScore)) continue;
+    if (!isPlausible(item, match)) {
+      log.info('match rejected', { name: item.name, match: match.id, reason: 'calories' });
+      continue;
+    }
+    return match;
   }
   return null;
 }

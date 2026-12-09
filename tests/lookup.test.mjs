@@ -77,7 +77,7 @@ test('lookupFoods uses a scanned product without searching', async () => {
 });
 
 test('lookupFoods prefers an Indian recipe and skips the USDA search', async () => {
-  const sb = stubRpc({ indb: { id: 'indb:ASC001', source: 'indb', name: 'Jeera rice', brand: null, calories: 152, protein_g: 3, carbs_g: 26, fat_g: 4, score: 0.7 }, fndds: { ...riceRow, score: 0.9 } });
+  const sb = stubRpc({ indb: { id: 'indb:ASC001', source: 'indb', name: 'Jeera rice', brand: null, calories: 152, protein_g: 3, carbs_g: 26, fat_g: 4, score: 0.7, name_score: 0.8 }, fndds: { ...riceRow, score: 0.9 } });
   const [f] = await lookupFoods(sb, [item], [], log());
   assert.equal(f.source, 'indb');
   assert.ok(!sb.calls.some(a => a.sources.includes('fndds')));
@@ -96,6 +96,26 @@ test('lookupFoods falls back to the model when lookups fail', async () => {
   const [f] = await lookupFoods(sb, [item], [], l);
   assert.equal(f.source, 'ai');
   assert.ok(l.warns.length > 0);
+});
+
+test('lookupFoods rejects a recipe whose name only contains the food', async () => {
+  const sb = stubRpc({
+    indb: { id: 'indb:E9', source: 'indb', name: 'Egg curry', brand: null, calories: 150, protein_g: 9, carbs_g: 5, fat_g: 11, score: 1, name_score: 0.4 },
+    fndds: { id: 'fndds:E1', source: 'fndds', name: 'Egg, whole, boiled', brand: null, calories: 155, protein_g: 12.6, carbs_g: 1.1, fat_g: 10.6, score: 1, name_score: 1 },
+  });
+  const egg = { name: 'Egg', quantity: '1', grams: 50, usda_query: 'Egg, whole, boiled', brand: null, product: null, calories: 78, protein_g: 6, carbs_g: 0.6, fat_g: 5 };
+  const [f] = await lookupFoods(sb, [egg], [], log());
+  assert.equal(f.food_id, 'fndds:E1');
+});
+
+test('lookupFoods rejects a match whose calories are far from the estimate', async () => {
+  const sb = stubRpc({
+    fndds: { id: 'ifct:D1', source: 'ifct', name: 'Lentil, raw', brand: null, calories: 340, protein_g: 24, carbs_g: 60, fat_g: 1, score: 0.9, name_score: 0.8 },
+  });
+  const dal = { name: 'Lentil curry', quantity: '1 bowl', grams: 200, usda_query: 'Lentils, cooked', brand: null, product: null, calories: 230, protein_g: 14, carbs_g: 36, fat_g: 3 };
+  const [f] = await lookupFoods(sb, [dal], [], log());
+  assert.equal(f.source, 'ai');
+  assert.equal(f.calories, 230);
 });
 
 test('lookupFoods treats an empty result as no match', async () => {

@@ -40,7 +40,7 @@ Out of scope: live-video barcode scanning (a still photo is used), portion-weigh
 
 ## Review Focus
 
-1. **Model omits `grams` or returns 0 / `"200g"` / `"abc"`** → that food uses the model's numbers (`source 'ai'`), and the estimate still completes. Test: Task 5 (`resolveFood`).
+1. **Model omits `grams` or returns 0 / `"abc"`** (a numeric string like `"200g"` is read as 200) → that food uses the model's numbers (`source 'ai'`), and the estimate still completes. Test: Task 5 (`resolveFood`).
 2. **Open Food Facts is slow, down, or rate-limits (503)** → the barcode food falls through to the next candidate within 4 s, and the analysis still saves. Test: Task 4 (`fetchOffProduct` with a stub fetch that rejects, returns 503 or returns `status: 0`).
 3. **A raw-ingredient row outranks the cooked dish** (IFCT "Rice, raw, milled" at 350 kcal/100 g for a plate of cooked rice) → INDB is checked before IFCT, and the USDA-style query includes the cooking method. Checked by the SQL quality probe in Task 3, Step 7.
 4. **Barcode photo can't be decoded, or the user types a wrong digit** → a clear message, and the code is not added. Test: Task 1 (`isValidBarcode` rejects a bad check digit).
