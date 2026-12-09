@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#F7F7F4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141A16" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
+  <script src="theme.js"></script>
 
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -142,6 +143,14 @@
         <div><h2 class="sheet-title" id="profile-title">Your profile</h2><p class="muted" id="profile-email"></p></div>
       </div>
       <div class="profile-goals" id="profile-goals"></div>
+      <div class="theme-row">
+        <span class="field-label" id="theme-label">Appearance</span>
+        <div class="segmented three" id="theme-choice" role="radiogroup" aria-labelledby="theme-label">
+          <button type="button" role="radio" data-theme="system">System</button>
+          <button type="button" role="radio" data-theme="light">Light</button>
+          <button type="button" role="radio" data-theme="dark">Dark</button>
+        </div>
+      </div>
       <button class="sheet-option" id="goals-btn"><svg class="icon"><use href="#i-target"/></svg><span>Daily goals<small class="muted">Set them or calculate from your details</small></span></button>
       <button class="sheet-option" id="export-btn"><svg class="icon"><use href="#i-download"/></svg><span>Export data<small class="muted">All meals and photos as JSON</small></span></button>
       <button class="sheet-option" id="signout-btn"><svg class="icon"><use href="#i-signout"/></svg><span>Sign out</span></button>

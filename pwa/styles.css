@@ -37,7 +37,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --paper: #141A16;
     --surface: #1C2420;
     --wash: #222B26;
@@ -52,6 +52,21 @@
     --chili-wash: #3A211D;
     --focus: #8FD0A6;
   }
+}
+:root[data-theme="dark"] {
+  --paper: #141A16;
+  --surface: #1C2420;
+  --wash: #222B26;
+  --line: #2E3832;
+  --ink: #E8ECE6;
+  --muted: #9BA59A;
+  --basil: #8FD0A6;
+  --basil-press: #7ABF93;
+  --on-basil: #0F1A13;
+  --turmeric: #F0B43A;
+  --chili: #F2826C;
+  --chili-wash: #3A211D;
+  --focus: #8FD0A6;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -707,6 +722,8 @@ button { cursor: pointer; }
 
 .segmented.two { grid-template-columns: repeat(2, 1fr); }
 .segmented.three { grid-template-columns: repeat(3, 1fr); }
+.theme-row { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+.theme-row .field-label { font-size: var(--fs-sm); font-weight: 600; }
 
 .sheet-option span { display: flex; flex-direction: column; }
 .sheet-option small { font-size: var(--fs-xs); font-weight: 400; }
@@ -956,7 +973,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
   --tabbar-h: 68px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --paper: #111613;
     --surface: #1B221E;
     --flame: #FF8A45;
@@ -971,6 +988,21 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
     --shadow-card: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
     --shadow-pop: 0 12px 32px rgba(255, 138, 69, .25);
   }
+}
+:root[data-theme="dark"] {
+  --paper: #111613;
+  --surface: #1B221E;
+  --flame: #FF8A45;
+  --flame-ink: #FFA66E;
+  --flame-soft: #3A2417;
+  --ice: #6CB8F0;
+  --ice-soft: #17293A;
+  --protein: #A48BF0;
+  --carbs: #F0B43A;
+  --fat: #F27D6A;
+  --basil-bright: #6CC58F;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
+  --shadow-pop: 0 12px 32px rgba(255, 138, 69, .25);
 }
 
 body.signed-in { padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom)); }

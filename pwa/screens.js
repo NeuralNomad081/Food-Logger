@@ -338,17 +338,22 @@ export function flower(foods, thumbUrl) {
     return lab;
   });
   const center = el('div', 'flower-center');
-  if (thumbUrl) {
-    const img = el('img');
-    img.src = thumbUrl;
-    img.alt = '';
-    center.appendChild(img);
-  } else {
-    center.appendChild(icon('i-flame'));
-  }
+  setFlowerPhoto(center, thumbUrl);
   const wrap = el('figure', 'flower', [art, center, ...labels]);
   wrap.setAttribute('aria-label', `Calories by food: ${shares.map(s => `${s.name} ${s.pct}%`).join(', ')}`);
   return wrap;
+}
+
+// The meal photo in the flower's middle; a flame when there is none or it fails to load.
+export function setFlowerPhoto(center, url) {
+  const fallback = () => center.replaceChildren(icon('i-flame'));
+  if (!url) return fallback();
+  const img = el('img');
+  img.alt = '';
+  img.decoding = 'async';
+  img.onerror = fallback;
+  img.src = url;
+  center.replaceChildren(img);
 }
 
 /* ---------- motion helpers ---------- */

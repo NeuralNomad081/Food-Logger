@@ -9,7 +9,7 @@ import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, renderProgress, flower, icon } from './screens.js';
+import { renderToday, renderProgress, flower, icon, setFlowerPhoto } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -246,8 +246,24 @@ function openProfile() {
       .filter(([, v]) => v)
       .map(([n, v, u]) => el('div', 'pg', [el('span', 'pg-val', `${fmt(v)}`), el('span', 'muted', `${n} ${u}`)]))
     : [el('p', 'muted', 'No goals yet. Set a calorie goal to start your streak.')]));
+  renderThemeChoice();
   $('profile-sheet').hidden = false;
 }
+
+function renderThemeChoice() {
+  const current = window.foodlogTheme?.get() || 'system';
+  $('theme-choice').querySelectorAll('button').forEach(b => {
+    const on = b.dataset.theme === current;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+$('theme-choice').addEventListener('click', e => {
+  const b = e.target.closest('button[data-theme]');
+  if (!b) return;
+  window.foodlogTheme?.set(b.dataset.theme);
+  renderThemeChoice();
+});
 const closeProfile = () => { $('profile-sheet').hidden = true; };
 $('profile-btn').addEventListener('click', openProfile);
 $('profile-close').addEventListener('click', closeProfile);
@@ -746,16 +762,15 @@ async function openEditor(mode, entry, blobs) {
   els.barcodeInput.value = '';
   els.barcodeInput.hidden = true;
   renderBarcodes();
+  setPreview(mode === 'new' ? blobUrl(draft.imageBlob) : '');
   renderAiBox();
   els.editor.hidden = false;
 
-  if (mode === 'new') {
-    els.editorPreview.src = blobUrl(draft.imageBlob);
-  } else {
-    els.editorPreview.src = '';
+  if (mode !== 'new') {
     FoodAPI.signUrls([entry.thumbPath, entry.imagePath].filter(Boolean)).then(urls => {
       if (!draft || draft.id !== entry.id) return;
-      els.editorPreview.src = urls.get(entry.imagePath) || urls.get(entry.thumbPath) || '';
+      setPreview(urls.get(entry.thumbPath) || urls.get(entry.imagePath) || '');
+      if (urls.get(entry.imagePath)) els.editorPreview.src = urls.get(entry.imagePath);
     }).catch(() => {});
   }
   topTags = [];
@@ -763,6 +778,16 @@ async function openEditor(mode, entry, blobs) {
   const openedId = draft.id;
   topTags = await FoodAPI.getTopTags(14).catch(() => []);
   if (draft?.id === openedId) renderSuggestions();
+}
+
+// The open meal's photo, shared by the editor preview and the flower chart.
+// Set when the editor opens, so a previous meal's (revoked) URL is never used.
+let previewSrc = '';
+function setPreview(url) {
+  previewSrc = url;
+  els.editorPreview.src = url;
+  const center = els.editor.querySelector('.flower-center');
+  if (center) setFlowerPhoto(center, url);
 }
 
 function renderAiBox() {
@@ -799,7 +824,7 @@ function renderAiBox() {
     el('span', 'ai-macros', `Protein ${fmt(a.protein_g)} g, carbs ${fmt(a.carbs_g)} g, fat ${fmt(a.fat_g)} g`),
     el('span', null, `. Estimate confidence: ${a.confidence}.`),
   );
-  const petals = a.foods?.length ? flower(a.foods, els.editorPreview.getAttribute('src')) : null;
+  const petals = a.foods?.length ? flower(a.foods, previewSrc) : null;
   if (petals) els.aiSummary.before(petals);
   if (a.foods?.length) {
     els.aiFoods.innerHTML = '';
