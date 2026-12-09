@@ -27,7 +27,8 @@
  *   and a bank of at least 100 kcal. That day: a normal hit stays a hit
  *   (nothing spent); else calories within target + min(bank, 50 % of the
  *   base goal) and protein met is 'cheat' (streak kept, not grown); else a
- *   miss. Cheat or miss spends the token and empties the bank.
+ *   miss. Cheat or miss spends the token and empties the bank; a cheat day
+ *   still unresolved holds them until it is judged (a hit refunds).
  */
 import { NUTRIENT_KEYS } from './nutrition.js';
 import { localDayKey, addDays } from './ui.js';
@@ -234,9 +235,11 @@ export function replay(entries, history, now, opts = {}) {
     let state = verdict;
     // A valid cheat day not eaten within the normal bands spends the token
     // and the bank; within its ceiling (protein met) it keeps the streak.
+    // Still unresolved, it reserves both, so a later redemption can't lean
+    // on them and flip once this day resolves; a later hit only refunds.
     const ceiling = cheatDays.has(key) ? model.cheatCeiling(t, tokens, model.bankAt(key, lastSpend)) : null;
-    const spend = ceiling !== null && verdict === 'miss';
-    if (spend && dayEntries.length && totals.calories <= ceiling && atLeast90(totals.protein_g, t.goals.protein_g)) {
+    const spend = ceiling !== null && (verdict === 'miss' || verdict === 'unresolved');
+    if (spend && verdict === 'miss' && dayEntries.length && totals.calories <= ceiling && atLeast90(totals.protein_g, t.goals.protein_g)) {
       state = 'cheat';
       badges.add('treat_day');
     } else if (verdict === 'hit') {

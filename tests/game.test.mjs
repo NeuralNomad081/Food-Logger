@@ -464,3 +464,30 @@ test('celebrationsDue: newTokens', () => {
   assert.equal(old.nextSeen.tokens_earned, 2);
   assert.equal(celebrationsDue(r, null).newTokens, 0);
 });
+
+test('replay: an unresolved cheat day reserves its token', () => {
+  // 1 token after 12-10; deposits on 12-11 and 12-12; 12-12 redeemed with a
+  // pending meal, 12-13 redeemed too.
+  const base = [...daysOf('2026-12-01', 10), meal('2026-12-11', 12, done(2600)), meal('2026-12-13', 12, done(2500))];
+  const opts = {
+    activityRows: [row('2026-12-11', 1200), row('2026-12-12', 1200)], activityFrom: '2026-12-01',
+    cheatDays: [{ day: '2026-12-12' }, { day: '2026-12-13' }],
+  };
+  const pending = [...base, meal('2026-12-12', 12, { status: 'pending' })];
+  const early = replay(pending, G0, at('2026-12-14'), opts);
+  assert.equal(early.days.get('2026-12-12'), 'unresolved');
+  assert.equal(early.days.get('2026-12-13'), 'frozen', 'no token left for 12-13');
+  assert.equal(early.tokens, 0);
+  const late = replay(pending, G0, at('2026-12-16'), opts);
+  assert.notEqual(late.days.get('2026-12-12'), 'unresolved');
+  assert.equal(late.days.get('2026-12-13'), 'frozen', 'unchanged once 12-12 resolves');
+  // Resolving as a hit refunds: 12-13 becomes affordable.
+  const hit = replay([...base, meal('2026-12-12', 12, done(2600))], G0, at('2026-12-16'), opts);
+  assert.equal(hit.days.get('2026-12-12'), 'hit');
+  assert.equal(hit.days.get('2026-12-13'), 'cheat');
+  // Today right after an unresolved cheat day: the token is held by it.
+  const today = replay(pending, G0, at('2026-12-13'), opts);
+  assert.equal(today.today.cheat, null);
+  assert.equal(today.canCheat.today, 'No cheat days collected yet');
+  assert.deepEqual(today.cheatPlan[0], { day: '2026-12-13', valid: false, ceiling: null });
+});
