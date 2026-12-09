@@ -75,7 +75,8 @@ async function importIndb([file, sheetName]) {
 async function importIfct([file]) {
   if (!file) throw new Error('usage: ifct <compositions.csv>');
   const opts = env();
-  const records = rowsToObjects(parseCsv(await readFile(file, 'utf8')));
+  const records = rowsToObjects(parseCsv(await readFile(file, 'utf8')))
+    .map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.includes('; ') ? k.slice(k.lastIndexOf('; ') + 2) : k, v])));
   requireColumns(records, IFCT_COLUMNS, 'IFCT');
   console.log(`ifct: ${await upsertFoods(buildIfctRows(records), opts)} rows`);
 }

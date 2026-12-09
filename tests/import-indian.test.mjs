@@ -36,3 +36,20 @@ test('buildIfctRows keeps kcal energy as is', () => {
   const [row] = buildIfctRows([{ ...ifctRecord, enerc: '350' }], { energyUnit: 'kcal' });
   assert.equal(row.calories, 350);
 });
+
+test('buildIfctRows accepts the package headers that carry a label prefix', () => {
+  const [row] = buildIfctRows([{
+    'Food Code; code': 'A013', 'Food Name; name': 'Rice, raw, brown', 'Energy; enerc': '1480',
+    'Protein; protcnt': '9.16', 'Total Fat; fatce': '1.24', 'Carbohydrate; choavldf': '74.8',
+  }]);
+  assert.deepEqual([row.id, row.name, row.calories, row.protein_g, row.fat_g, row.carbs_g],
+    ['ifct:A013', 'Rice, raw, brown', 353.7, 9.16, 1.24, 74.8]);
+});
+
+test('buildIndbRows drops recipes above 500 kcal/100 g (INDB counts all frying oil as eaten)', () => {
+  const rows = buildIndbRows([
+    { food_code: 'BFP1', food_name: 'Boondi raita', energy_kcal: '688', protein_g: '3', carb_g: '10', fat_g: '73.8' },
+    { food_code: 'ASC096', food_name: 'Chapati/Roti', energy_kcal: '202', protein_g: '5.9', carb_g: '35.6', fat_g: '3.6' },
+  ]);
+  assert.deepEqual(rows.map(r => r.id), ['indb:ASC096']);
+});

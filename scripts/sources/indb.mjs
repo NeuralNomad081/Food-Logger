@@ -9,6 +9,12 @@ export const INDB_COLUMNS = {
   serving_g: null,
 };
 
+// INDB computes fried dishes as if all the frying oil were eaten, so poori,
+// pakoras, kofta curries and raitas come out at 600-800 kcal/100 g. Rows
+// above this are left out; those foods fall back to USDA/IFCT or the model.
+export const INDB_MAX_KCAL = 500;
+
 export function buildIndbRows(records, columns = {}) {
-  return buildRows(records, 'indb', { ...INDB_COLUMNS, ...columns });
+  return buildRows(records, 'indb', { ...INDB_COLUMNS, ...columns })
+    .filter(r => r.calories <= INDB_MAX_KCAL);
 }

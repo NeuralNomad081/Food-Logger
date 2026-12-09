@@ -29,3 +29,11 @@ test('buildUsdaRows joins foods to energy and macros, dropping foods without ene
     calories: 130, protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3, serving_g: null,
   }]);
 });
+
+test('buildUsdaRows reads FNDDS files that use legacy nutrient numbers (208 = energy)', () => {
+  const foodCsv = '"fdc_id","data_type","description"\n"2705384","survey_fndds_food","Milk, NFS"\n';
+  const nutrientCsv = '"id","fdc_id","nutrient_id","amount"\n'
+    + '"1","2705384","208","52"\n"2","2705384","203","3.33"\n"3","2705384","205","4.8"\n"4","2705384","204","2"\n';
+  const [row] = buildUsdaRows(foodCsv, nutrientCsv, 'fndds');
+  assert.deepEqual([row.calories, row.protein_g, row.carbs_g, row.fat_g], [52, 3.33, 4.8, 2]);
+});

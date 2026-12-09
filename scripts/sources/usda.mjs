@@ -1,7 +1,12 @@
 // USDA FoodData Central CSV (FNDDS / SR Legacy) → foods rows, per 100 g.
 import { parseCsv, columnIndex } from '../lib/csv.mjs';
 
-export const USDA_NUTRIENTS = { 1008: 'calories', 1003: 'protein_g', 1005: 'carbs_g', 1004: 'fat_g' };
+// SR Legacy uses nutrient ids (1008…); the FNDDS CSV uses the legacy
+// nutrient numbers (208…) in the same column. The ranges don't overlap.
+export const USDA_NUTRIENTS = {
+  1008: 'calories', 1003: 'protein_g', 1005: 'carbs_g', 1004: 'fat_g',
+  208: 'calories', 203: 'protein_g', 205: 'carbs_g', 204: 'fat_g',
+};
 
 export function buildUsdaRows(foodCsv, foodNutrientCsv, source) {
   const [fHead, ...foods] = parseCsv(foodCsv);
