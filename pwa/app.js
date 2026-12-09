@@ -74,6 +74,12 @@ let currentTab = tabFromHash();
 let goalHistory = [];
 let gameSeenServer = null;
 let lastReplay = null;
+// Activity (activity_days rows, synced from Hevy), the day activity-adjusted
+// judging starts (user_metadata.activity_from) and spent cheat days
+// (user_metadata.cheat_days: [{ day, at }]).
+let activityRows = [];
+let activityFrom = null;
+let cheatDays = [];
 // Hevy workouts for the Training card. enabled stays null until the server
 // answers; false (any account but the one Hevy is wired to) hides the card.
 let hevy = { enabled: null, workouts: null, at: 0, loading: false };
@@ -391,6 +397,9 @@ function resetSignedOutUI() {
   currentTab = 'today';
   goalHistory = [];
   gameSeenServer = null;
+  activityRows = [];
+  activityFrom = null;
+  cheatDays = [];
   lastReplay = null;
   thumbUrlCache = new Map();
   $('today-body').innerHTML = '';
@@ -412,6 +421,10 @@ function resetSignedOutUI() {
 async function refresh() {
   revokeUrls();
   let entries;
+  const activityLoad = FoodAPI.listActivity().catch(err => {
+    log.warn('could not load activity, keeping previous rows:', err.message);
+    return null;
+  });
   try {
     entries = await FoodAPI.listEntries();
   } catch (err) {
@@ -420,6 +433,15 @@ async function refresh() {
     return;
   }
   entriesCache = entries;
+  const rows = await activityLoad;
+  if (rows) activityRows = rows;
+
+  // Activity-adjusted judging starts the day the first activity shows up.
+  if (activityRows.length && !activityFrom) {
+    activityFrom = localDayKey();
+    FoodAPI.saveActivityFrom(activityFrom).then(() => log.info('activity_from set:', activityFrom))
+      .catch(err => log.warn('could not save activity_from:', err.message));
+  }
 
   // Users who set goals before the game: count them from their first meal.
   if (!goalHistory.length) {
@@ -432,7 +454,9 @@ async function refresh() {
   }
 
   const prevStatus = lastReplay?.today.status;
-  lastReplay = replay(entries, goalHistory, Date.now());
+  lastReplay = replay(entries, goalHistory, Date.now(), {
+    activityRows, activityFrom, fallbackActivity: profile?.activity, cheatDays,
+  });
   log.debug('replay', { streak: lastReplay.streak, freezes: lastReplay.freezes, xp: lastReplay.xp, level: lastReplay.level, today: lastReplay.today.status });
   renderHeader(prevStatus);
 
@@ -465,10 +489,65 @@ async function loadWorkouts() {
     hevy.at = Date.now();
     log.debug('hevy', hevy.enabled ? `${hevy.workouts.length} workouts` : 'not enabled');
     if (hevy.workouts && lastReplay) placeTrainingCard();
+    if (hevy.enabled) await reloadActivityAfterSync();
   } catch (err) {
     log.warn('could not load Hevy workouts:', err.message);
   } finally {
     hevy.loading = false;
+  }
+}
+
+const activitySignature = rows => rows.map(r => `${r.day}:${r.burn_kcal}`).join('|');
+
+// The Hevy call syncs activity_days on the server; if that changed the rows,
+// replay with them. The TTL on loadWorkouts keeps this from looping.
+async function reloadActivityAfterSync() {
+  try {
+    const rows = await FoodAPI.listActivity();
+    if (activitySignature(rows) === activitySignature(activityRows)) return;
+    log.debug('activity changed after sync', rows.length);
+    await refresh();
+  } catch (err) {
+    log.warn('could not reload activity after sync:', err.message);
+  }
+}
+
+const CHEAT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+async function saveCheatDays(next) {
+  const prev = cheatDays;
+  cheatDays = next;
+  try {
+    await FoodAPI.saveCheatDays(next);
+  } catch (err) {
+    cheatDays = prev;
+    throw err;
+  }
+  await refresh();
+}
+
+// Spend a cheat token on a day (one entry per day, old ones dropped).
+async function useCheatDay(day) {
+  const now = Date.now();
+  const next = cheatDays.filter(c => c.day !== day && now - c.at < CHEAT_KEEP_MS).concat({ day, at: now });
+  try {
+    await saveCheatDays(next);
+    toast('Cheat day set');
+  } catch (err) {
+    log.error(err);
+    toast(`Could not set the cheat day: ${err.message}`, 4000);
+  }
+}
+
+async function cancelCheatDay(day) {
+  const now = Date.now();
+  const next = cheatDays.filter(c => c.day !== day && now - c.at < CHEAT_KEEP_MS);
+  try {
+    await saveCheatDays(next);
+    toast('Cheat day cancelled');
+  } catch (err) {
+    log.error(err);
+    toast(`Could not cancel the cheat day: ${err.message}`, 4000);
   }
 }
 
@@ -646,6 +725,9 @@ function sanitizeGoals(raw) {
     const n = Math.round(Number(raw?.[k]));
     if (Number.isFinite(n) && n > 0) out[k] = n;
   }
+  // Usual training sessions a week: an integer 0-14 (0 means none, so keep it).
+  const u = Number(raw?.usual_sessions);
+  if (raw?.usual_sessions != null && Number.isInteger(u) && u >= 0 && u <= 14) out.usual_sessions = u;
   return out;
 }
 
@@ -671,6 +753,7 @@ els.goalsForm.addEventListener('submit', async e => {
   els.goalsSave.disabled = true;
   try {
     if (goals.fiber_g) next.fiber_g = goals.fiber_g;
+    if (goals.usual_sessions != null) next.usual_sessions = goals.usual_sessions;
     const history = await goalHistoryWith(next);
     goals = sanitizeGoals(await FoodAPI.saveGoals(next, history));
     goalHistory = history;
@@ -1344,6 +1427,10 @@ function applyMetadata(meta) {
   profile = meta?.profile || null;
   if (Array.isArray(meta?.goal_history) && meta.goal_history.length) goalHistory = meta.goal_history;
   gameSeenServer = meta?.game_seen || null;
+  activityFrom = /^\d{4}-\d{2}-\d{2}$/.test(meta?.activity_from || '') ? meta.activity_from : null;
+  cheatDays = Array.isArray(meta?.cheat_days)
+    ? meta.cheat_days.filter(c => c && typeof c.day === 'string' && Number.isFinite(Number(c.at)))
+    : [];
 }
 
 // Keep the server's copy of this device's time zone current (the nightly

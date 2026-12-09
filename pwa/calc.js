@@ -5,6 +5,7 @@
 import { FoodAPI } from './db.js';
 import { createLogger } from './logger.js';
 import { $, el, fmt, toast, segmented } from './ui.js';
+import { USUAL_BY_ACTIVITY } from './activity.js';
 import {
   ACTIVITY, DIETS, calculateTargets, profileProblems,
 } from './goals.js';
@@ -121,6 +122,7 @@ async function save() {
   if (!t) return;
   const goals = {
     calories: t.calories, protein_g: t.protein_g, carbs_g: t.carbs_g, fat_g: t.fat_g, fiber_g: t.fiber_g,
+    usual_sessions: USUAL_BY_ACTIVITY[p.activity] ?? 0,
   };
   $('calc-save').disabled = true;
   try {
