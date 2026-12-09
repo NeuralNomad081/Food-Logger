@@ -454,6 +454,25 @@ test('replay: today and tomorrow cheat plans', () => {
   assert.equal(replay([], G0, NOW).canCheat.today, 'No cheat days collected yet');
 });
 
+test('replay: offered ceilings use each day\'s own bank; sessionUsual mirrors the plan', () => {
+  // One token (10 hits); extra sessions on 12-11 (bank 200) and today 12-12 (bank 600, only for tomorrow).
+  const entries = daysOf('2026-12-01', 10);
+  const opts = { activityRows: [row('2026-12-11', 400), row('2026-12-12', 1200)], activityFrom: '2026-12-01' };
+  const r = replay(entries, G0, at('2026-12-12'), opts);
+  assert.equal(r.tokens, 1);
+  // Today's own deposit (600) lifts today's target to 2600; the bank at the start of today is 200 only.
+  assert.deepEqual(r.cheatOffer, { today: 2800, tomorrow: 2800 });
+  const onlyToday = replay(entries, G0, at('2026-12-12'), { activityRows: [row('2026-12-12', 1200)], activityFrom: '2026-12-01' });
+  assert.deepEqual(onlyToday.cheatOffer, { today: null, tomorrow: 2600 });
+  assert.equal(r.canCheat.today, null);
+  assert.equal(replay([], G0, NOW).cheatOffer.today, null);
+  assert.equal(r.sessionUsual.get('w-2026-12-11'), false);
+  const usual = replay(entries, H.map(h => ({ ...h, goals: { calories: 2000, usual_sessions: 1 } })), at('2026-12-12'), opts);
+  assert.equal(usual.sessionUsual.get('w-2026-12-11'), true);
+  assert.equal(usual.sessionUsual.get('w-2026-12-12'), false);
+  assert.equal(replay(entries, G0, at('2026-12-12'), { activityRows: opts.activityRows }).sessionUsual.size, 0);
+});
+
 test('celebrationsDue: newTokens', () => {
   const r = { streak: 1, level: 1, badges: new Set(), tokensEarned: 2 };
   const due = celebrationsDue(r, { streak: 1, level: 1, badges: [], at: 1, tokens_earned: 1 });

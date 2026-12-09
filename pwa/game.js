@@ -187,7 +187,7 @@ function activityModel(history, { activityRows = [], activityFrom = null, fallba
       ? t.goals.calories + Math.min(bank, CHEAT_CAP * t.base.calories)
       : null;
 
-  return { activityFrom, applies, usualForWeek, target, sessionsInWeek, bankAt, cheatCeiling };
+  return { activityFrom, applies, usualForWeek, target, sessionsInWeek, bankAt, cheatCeiling, plans };
 }
 
 const cheatReason = (tokens, need, bank) =>
@@ -297,6 +297,18 @@ export function replay(entries, history, now, opts = {}) {
   let status = todayStatus(todayEntries, tToday.goals);
   if (todayCeiling !== null && status === 'over' && todayTotals.calories <= todayCeiling) status = 'cheat';
 
+  // The ceilings a redemption would get now (null when not allowed).
+  const cheatOffer = {
+    today: model.cheatCeiling(tToday, tokens, bankToday),
+    tomorrow: model.cheatCeiling(tTomorrow, tokens, bank, todayCeiling !== null ? 2 : 1),
+  };
+  // Workout id -> true for a usual session, false for an extra one, as judged.
+  const sessionUsual = new Map();
+  for (const [day, d] of model.plans) {
+    if (!model.applies(day)) continue;
+    for (const x of d.sessions) sessionUsual.set(x.id, x.usual);
+  }
+
   const targets = new Map();
   if (model.activityFrom) {
     for (let k = model.activityFrom; k <= tomorrowKey; k = addDays(k, 1)) {
@@ -321,7 +333,7 @@ export function replay(entries, history, now, opts = {}) {
     xp, level: lv.level, levelInto: lv.into, levelNeeded: lv.needed,
     badges, mealsLogged: entries.length,
     targets, tokens, tokensEarned, hitsTowardToken: hitCount % HITS_PER_TOKEN, bank,
-    week: weekNow, cheatPlan,
+    week: weekNow, cheatPlan, cheatOffer, sessionUsual,
     canCheat: {
       today: cheatReason(tokens, 1, bankToday),
       tomorrow: cheatReason(tokens, todayCeiling !== null ? 2 : 1, bank),

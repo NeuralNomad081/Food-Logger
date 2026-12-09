@@ -8,8 +8,7 @@ import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
-import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, goalsForDay, BADGES } from './game.js';
-import { planDays, usualSessions, weekStart } from './activity.js';
+import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
 import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
@@ -469,26 +468,11 @@ async function refresh() {
   loadWorkouts();
 }
 
-// Map<workoutId, true if a usual session, false if extra>, the same plan the
-// replay judges with. Empty before activity-adjusted judging starts.
-function sessionPlan() {
-  const out = new Map();
-  if (!activityFrom || !activityRows.length) return out;
-  const firstKey = goalHistory.length ? goalHistory[0].from : null;
-  const usualForWeek = monday =>
-    usualSessions(goalsForDay(goalHistory, firstKey && monday < firstKey ? firstKey : monday), profile?.activity);
-  for (const [day, d] of planDays(activityRows, usualForWeek)) {
-    if (day < activityFrom) continue;
-    for (const x of d.sessions) out.set(x.id, x.usual);
-  }
-  return out;
-}
-
 // Put the Training card into the drawn Today screen without redrawing it
 // (a full redraw would replay the gauge animation).
 function placeTrainingCard() {
   const root = $('today-body');
-  const card = trainingCard(hevy.workouts, lastReplay.today.key, sessionPlan());
+  const card = trainingCard(hevy.workouts, lastReplay.today.key, lastReplay.sessionUsual);
   const old = root.querySelector('.training-card');
   if (old) old.replaceWith(card);
   else root.querySelector('.section-head')?.before(card);
@@ -603,7 +587,7 @@ function renderTodayTab() {
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
     workouts: hevy.workouts,
-    sessionPlan: sessionPlan(),
+    sessionPlan: lastReplay.sessionUsual,
   });
 }
 
@@ -624,14 +608,7 @@ function closeCheatSheet() { $('cheat-sheet').hidden = true; }
 function openCheatSheet() {
   if (!lastReplay) return;
   const r = lastReplay;
-  // Rough ceiling: that day's adjusted goal plus the bank, capped at half the base goal.
-  const ceilingFor = key => {
-    const base = goalsForDay(goalHistory, key)?.calories;
-    const adjusted = r.targets.get(key)?.goals?.calories;
-    return base && adjusted ? adjusted + Math.min(r.bank, 0.5 * base) : null;
-  };
   $('cheat-options').replaceChildren(...cheatOptions(r, {
-    ceilingFor,
     onPick: key => { closeCheatSheet(); useCheatDay(key); },
   }));
   $('cheat-sheet').hidden = false;

@@ -123,7 +123,8 @@ const STATUS = {
   cheat: ['Cheat day', 'b-treat'],
 };
 
-export function statusChip(status) {
+export function statusChip(status, cheatPlanned = false) {
+  if (cheatPlanned && (status === 'on_track' || status === 'under')) status = 'cheat';
   const [label, ic] = STATUS[status] || ['', 'i-target'];
   const chip = el('span', `status-chip st-${status}`, [icon(ic), el('span', null, label)]);
   chip.dataset.status = status;
@@ -240,7 +241,7 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
   } else {
     const kcalGoal = r.today.cheat ? r.today.cheat.ceiling : g.calories;
     nodes.push(el('section', `card gauge-card${r.today.cheat ? ' cheat' : ''}`, [
-      el('div', 'gauge-head', [el('h3', 'card-title', 'Calories'), statusChip(r.today.status)]),
+      el('div', 'gauge-head', [el('h3', 'card-title', 'Calories'), statusChip(r.today.status, Boolean(r.today.cheat))]),
       gauge(t.calories, kcalGoal),
       el('p', 'gauge-sub muted', `${fmt(t.calories)} eaten of ${fmt(kcalGoal)} kcal`),
       r.today.cheat ? el('p', 'adjust-line cheat-line', `Cheat day: up to ${fmt(kcalGoal)} kcal`) : adjustLine(r.today.adjust),
@@ -332,12 +333,11 @@ export function cheatCard(r, { onUse, onCancel }) {
 }
 
 // Today / Tomorrow choices for the "Use a cheat day" sheet.
-// ceilingFor(key) -> estimated ceiling in kcal or null.
-export function cheatOptions(r, { ceilingFor, onPick }) {
+export function cheatOptions(r, { onPick }) {
   const planned = new Set((r.cheatPlan || []).map(p => p.day));
   return [['today', r.today.key], ['tomorrow', addDays(r.today.key, 1)]].map(([which, key]) => {
     const reason = planned.has(key) ? 'Already set' : r.canCheat?.[which];
-    const ceil = reason ? null : ceilingFor(key);
+    const ceil = reason ? null : r.cheatOffer?.[which];
     const label = which === 'today' ? 'Today' : 'Tomorrow';
     const b = el('button', 'sheet-option', [
       icon('b-treat'),
