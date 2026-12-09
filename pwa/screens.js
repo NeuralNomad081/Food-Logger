@@ -7,6 +7,8 @@ import { el, fmt, localDayKey, addDays, dateFromKey } from './ui.js';
 import { BADGES, dayTotals } from './game.js';
 import { foodShares } from './nutrition.js';
 import { countUp, reducedMotion } from './celebrate.js';
+import { burnArcPct } from './budgets.js';
+import { mealTotals } from './plans.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -30,11 +32,19 @@ function later(fn) {
 /* ---------- widgets ---------- */
 
 // 240° arc, calories eaten against the goal; the number counts what's left.
-export function gauge(eaten, goal) {
+// With burn > 0 a thinner arc inside it shows today's workout burn against
+// burnGoal (the base goal, also on a cheat day when `goal` is the ceiling).
+export function gauge(eaten, goal, burn = 0, burnGoal = goal) {
   const pct = goal ? Math.min(100, (eaten / goal) * 100) : 0;
   const over = goal && eaten > goal * 1.1;
   const arc = 'M30.7 140 A80 80 0 1 1 169.3 140';
   const fill = svg('path', { d: arc, class: `gauge-fill${over ? ' over' : ''}`, pathLength: '100', 'stroke-dasharray': '0 100' });
+  const burnPct = burnArcPct(burn, burnGoal);
+  // Same 240° span, radius 64, so it sits just inside the track.
+  const innerArc = 'M44.57 132 A64 64 0 1 1 155.43 132';
+  const burnFill = burnPct > 0
+    ? svg('path', { d: innerArc, class: 'gauge-burn', pathLength: '100', 'stroke-dasharray': '0 100' })
+    : null;
   const art = svg('svg', { viewBox: '0 0 200 160', class: 'gauge-art', 'aria-hidden': 'true' }, [
     svg('defs', {}, [svg('linearGradient', { id: 'gauge-grad', x1: '0', x2: '1', y1: '0', y2: '0' }, [
       svg('stop', { offset: '0', 'stop-color': 'var(--basil-bright)' }),
@@ -42,8 +52,12 @@ export function gauge(eaten, goal) {
     ])]),
     svg('path', { d: arc, class: 'gauge-track', pathLength: '100' }),
     fill,
+    ...(burnFill ? [burnFill] : []),
   ]);
-  later(() => fill.setAttribute('stroke-dasharray', `${pct} 100`));
+  later(() => {
+    fill.setAttribute('stroke-dasharray', `${pct} 100`);
+    burnFill?.setAttribute('stroke-dasharray', `${burnPct} 100`);
+  });
 
   const left = Math.round(goal - eaten);
   const num = el('span', 'gauge-num', '0');
@@ -55,7 +69,7 @@ export function gauge(eaten, goal) {
   ]);
   const wrap = el('div', 'gauge', [art, center]);
   wrap.setAttribute('role', 'img');
-  wrap.setAttribute('aria-label', `${fmt(eaten)} of ${fmt(goal)} kcal eaten, ${fmt(Math.abs(left))} ${left >= 0 ? 'left' : 'over'}`);
+  wrap.setAttribute('aria-label', `${fmt(eaten)} of ${fmt(goal)} kcal eaten, ${fmt(Math.abs(left))} ${left >= 0 ? 'left' : 'over'}${burn > 0 ? `, ${fmt(burn)} burned` : ''}`);
   return wrap;
 }
 
@@ -237,17 +251,139 @@ export function trainingCard(workouts, todayKey, sessionPlan = null) {
   return el('section', 'card training-card', [head, list]);
 }
 
-// "Training day +200 kcal" under the gauge; null when nothing shifted.
-export function adjustLine(adjust) {
-  if (!adjust || !adjust.delta) return null;
-  const n = fmt(Math.abs(adjust.delta));
-  const text = adjust.reason === 'extra' ? `Extra session +${n} kcal`
-    : adjust.reason === 'training' ? `Training day +${n} kcal`
-    : adjust.delta < 0 ? `Rest day \u2212${n} kcal` : `Rest day +${n} kcal`;
-  return el('p', `adjust-line ${adjust.delta > 0 ? 'up' : 'down'}`, text);
+// Hold-to-act on a tappable node: a press of LONG_PRESS_MS (without moving
+// more than LONG_PRESS_MOVE px) calls onLong and swallows the click that
+// follows; a plain tap (or Enter/Space on the button) calls onTap.
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE = 10;
+function pressable(node, { onTap, onLong }) {
+  let timer = null;
+  let start = null;
+  let longFired = false;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  node.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    longFired = false;
+    start = [e.clientX, e.clientY];
+    cancel();
+    timer = setTimeout(() => { timer = null; longFired = true; onLong(); }, LONG_PRESS_MS);
+  });
+  node.addEventListener('pointermove', e => {
+    if (timer && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > LONG_PRESS_MOVE) cancel();
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) node.addEventListener(ev, cancel);
+  node.addEventListener('contextmenu', e => e.preventDefault());
+  node.addEventListener('click', e => {
+    if (longFired) { longFired = false; e.preventDefault(); return; }
+    node.disabled = true; // one tap, one copy
+    Promise.resolve(onTap()).finally(() => { node.disabled = false; });
+  });
 }
 
-export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal, workouts, showCheat, onStreak, onTraining, onCheat }) {
+// "8:40 AM" (in the user's locale) for minutes after local midnight.
+function clockLabel(minutes) {
+  const d = new Date();
+  d.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+// What a ghost or pinned meal is called and how much it is.
+function ghostInfo(ghost) {
+  if (ghost.kind === 'usual') {
+    const foods = (ghost.entry.analysis?.foods || []).map(f => f?.name).filter(Boolean);
+    return { name: foods.join(', ') || ghost.entry.tags?.join(', ') || 'Your usual', kcal: Number(ghost.entry.analysis?.calories) || 0 };
+  }
+  return { name: ghost.meal.name, kcal: mealTotals(ghost.meal).calories };
+}
+
+// A dimmed card for the meal they usually have now: tap logs it, hold edits first.
+function ghostCard(row, ghost, { onGhostLog, onGhostEdit }) {
+  const { name, kcal } = ghostInfo(ghost);
+  const b = el('button', 'ghost-card ghost', [
+    el('span', 'ghost-main', [el('span', 'ghost-name', name), el('span', 'ghost-kcal', `${fmt(kcal)} kcal`)]),
+    el('span', 'ghost-when muted', `Usually around ${clockLabel(ghost.at)}`),
+  ]);
+  b.type = 'button';
+  b.setAttribute('aria-label', `Log ${name} as ${row.label.toLowerCase()} now, ${fmt(kcal)} kcal. Press and hold to edit first`);
+  pressable(b, { onTap: () => onGhostLog(row.slot, ghost), onLong: () => onGhostEdit(row.slot, ghost) });
+  return b;
+}
+
+// An AI idea pinned on the slot (Task 8 adds more actions).
+function pinnedCard(row, meal, { onGhostLog }) {
+  const { name, kcal } = ghostInfo({ kind: 'idea', meal });
+  const log = el('button', 'secondary-btn', 'Log it');
+  log.type = 'button';
+  log.addEventListener('click', () => {
+    log.disabled = true;
+    Promise.resolve(onGhostLog(row.slot, { kind: 'idea', meal })).finally(() => { log.disabled = false; });
+  });
+  return el('div', 'pinned-card', [
+    el('span', 'ghost-main', [el('span', 'ghost-name', name), el('span', 'ghost-kcal', `${fmt(kcal)} kcal`)]),
+    el('div', 'pinned-actions', [log]),
+  ]);
+}
+
+function slotMeta(row, goals) {
+  if (row.state === 'skipped') return null;
+  if (!goals?.calories) return row.eaten.calories ? `${fmt(row.eaten.calories)} kcal` : null;
+  let text = `${fmt(row.eaten.calories)} / ${fmt(row.budget.calories)} kcal`;
+  if (goals.protein_g) text += ` · ${fmt(row.eaten.protein_g)} / ${fmt(row.budget.protein_g)} g protein`;
+  return text;
+}
+
+// One meal slot: header with eaten / budget, then its meals, a pinned idea,
+// the ghost meal or "Nothing yet", then the Skipped chip and the suggest button.
+function slotSection(row, ctx) {
+  const { goals, thumbUrls, mealRow, pinned, onSkip, onSuggest } = ctx;
+  const meta = slotMeta(row, goals);
+  const nodes = [el('div', 'slot-head', [
+    el('h4', 'slot-title', row.label),
+    meta ? el('span', 'slot-meta muted', meta) : null,
+  ])];
+
+  const idea = pinned?.[row.slot];
+  if (row.entries.length) {
+    nodes.push(el('ol', 'meals slot-meals', row.entries.map(e => mealRow(e, thumbUrls.get(e.thumbPath)))));
+  } else if (row.state === 'open' && idea) {
+    nodes.push(pinnedCard(row, idea, ctx));
+  } else if (row.ghost) {
+    nodes.push(ghostCard(row, row.ghost, ctx));
+  } else if (row.state === 'open') {
+    nodes.push(el('p', 'slot-empty muted', 'Nothing yet'));
+  }
+
+  const actions = [];
+  if (row.slot !== 'snack' && row.state !== 'logged') {
+    const skipped = row.state === 'skipped';
+    const chip = el('button', `skip-chip${skipped ? ' on' : ''}`, skipped ? 'Skipped · undo' : 'Skipped');
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(skipped));
+    chip.setAttribute('aria-label', skipped ? `${row.label} skipped. Undo` : `Mark ${row.label.toLowerCase()} as skipped`);
+    chip.addEventListener('click', () => onSkip(row.slot));
+    actions.push(chip);
+  }
+  if (row.showSuggest) {
+    const b = el('button', 'suggest-btn', [icon('i-spark'), el('span', null, 'What should I eat?')]);
+    b.type = 'button';
+    b.addEventListener('click', () => onSuggest(row.slot));
+    actions.push(b);
+  }
+  if (actions.length) nodes.push(el('div', 'slot-actions', actions));
+  return el('section', `slot slot-${row.slot} is-${row.state}`, nodes);
+}
+
+// The four slot rows. app.js swaps this node alone after a skip so the gauge
+// doesn't replay its animation.
+export function slotsView(slots, { goals, thumbUrls, mealRow, pinned = {}, onSkip, onGhostLog, onGhostEdit, onSuggest = () => {} }) {
+  const ctx = { goals, thumbUrls, mealRow, pinned, onSkip, onGhostLog, onGhostEdit, onSuggest };
+  return el('div', 'slots', slots.map(row => slotSection(row, ctx)));
+}
+
+export function renderToday(root, {
+  r, slots, thumbUrls, mealRow, openGoals, logMeal, workouts, showCheat, onStreak, onTraining, onCheat,
+  onSkip, onGhostLog, onGhostEdit, onSuggest = () => {}, pinned = {},
+}) {
   const now = new Date();
   const nodes = [
     el('header', 'today-head', [
@@ -259,6 +395,7 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
 
   const g = r.today.goals;
   const t = r.today.totals;
+  const burn = Number(r.today.burn) || 0;
   if (!g?.calories) {
     const btn = el('button', 'primary-btn', 'Set goals');
     btn.type = 'button';
@@ -271,11 +408,12 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
     ]));
   } else {
     const kcalGoal = r.today.cheat ? r.today.cheat.ceiling : g.calories;
+    const sub = `${fmt(t.calories)} eaten of ${fmt(kcalGoal)} kcal${burn > 0 ? ` · ${fmt(burn)} burned → bank` : ''}`;
     nodes.push(el('section', `card gauge-card${r.today.cheat ? ' cheat' : ''}`, [
       el('div', 'gauge-head', [el('h3', 'card-title', 'Calories'), statusChip(r.today.status, Boolean(r.today.cheat))]),
-      gauge(t.calories, kcalGoal),
-      el('p', 'gauge-sub muted', `${fmt(t.calories)} eaten of ${fmt(kcalGoal)} kcal`),
-      r.today.cheat ? el('p', 'adjust-line cheat-line', `Cheat day: up to ${fmt(kcalGoal)} kcal`) : adjustLine(r.today.adjust),
+      gauge(t.calories, kcalGoal, burn, g.calories),
+      el('p', 'gauge-sub muted', sub),
+      r.today.cheat ? el('p', 'adjust-line cheat-line', `Cheat day: up to ${fmt(kcalGoal)} kcal`) : null,
       macroBars(t, g),
     ].filter(Boolean)));
   }
@@ -286,16 +424,12 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
   ].filter(Boolean);
   if (tiles.length) nodes.push(el('div', 'glance-row', tiles));
 
-  const list = el('ol', 'meals');
-  for (const e of [...entries].reverse()) list.appendChild(mealRow(e, thumbUrls.get(e.thumbPath)));
-  const head = el('div', 'section-head', [
+  const logged = slots.reduce((n, s) => n + s.entries.length, 0);
+  nodes.push(el('div', 'section-head', [
     el('h3', 'section-title', "Today's meals"),
-    entries.length ? el('span', 'muted', `${entries.length} logged · ${fmt(t.calories)} kcal`) : null,
-  ]);
-  nodes.push(head);
-  if (entries.length) {
-    nodes.push(list);
-  } else {
+    logged ? el('span', 'muted', `${logged} logged · ${fmt(t.calories)} kcal`) : null,
+  ]));
+  if (!logged) {
     const b = el('button', 'secondary-btn', [icon('i-camera'), el('span', null, 'Log your first meal')]);
     b.type = 'button';
     b.addEventListener('click', logMeal);
@@ -304,6 +438,7 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
       b,
     ]));
   }
+  nodes.push(slotsView(slots, { goals: g, thumbUrls, mealRow, pinned, onSkip, onGhostLog, onGhostEdit, onSuggest }));
   root.replaceChildren(...nodes);
   stagger(root);
 }

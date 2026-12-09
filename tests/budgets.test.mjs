@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SPLIT, MAIN_SLOTS, SKIP_KEEP_DAYS,
   sharesFromPlanDay, pickShares, slotBudgets, nextSlot, pruneSkipped,
+  todaySlots, planMealFor, toggleSkipped, burnArcPct,
 } from '../pwa/budgets.js';
 
 const G = { calories: 2000, protein_g: 140 };
@@ -86,4 +87,66 @@ test('pruneSkipped keeps the last 14 days', () => {
   const map = { '2026-11-20': ['lunch'], '2026-12-01': ['breakfast'], '2026-12-09': ['dinner'] };
   assert.deepEqual(pruneSkipped(map, '2026-12-09'), { '2026-12-01': ['breakfast'], '2026-12-09': ['dinner'] });
   assert.deepEqual(pruneSkipped(null, '2026-12-09'), {});
+});
+
+test('todaySlots: four rows in order with budgets, entries oldest first', () => {
+  const a = { ...e('lunch', 300, 20), id: 'a', timestamp: 2 };
+  const b = { ...e('lunch', 200, 10), id: 'b', timestamp: 1 };
+  const rows = todaySlots({ goals: G, entries: [a, b], skipped: [], shares: DEFAULT_SPLIT });
+  assert.deepEqual(rows.map(r => r.slot), ['breakfast', 'lunch', 'snack', 'dinner']);
+  assert.deepEqual(rows.map(r => r.label), ['Breakfast', 'Lunch', 'Snack', 'Dinner']);
+  const lunch = rows[1];
+  assert.equal(lunch.state, 'logged');
+  assert.deepEqual(lunch.entries.map(x => x.id), ['b', 'a']);
+  assert.equal(lunch.eaten.calories, 500);
+  assert.equal(lunch.budget.calories, 700);
+  assert.deepEqual(rows[0].entries, []);
+});
+test('todaySlots: ghosts only for open main meals', () => {
+  const asked = [];
+  const rows = todaySlots({
+    goals: G, entries: [e('lunch', 500, 30)], skipped: ['breakfast'], shares: DEFAULT_SPLIT,
+    ghostOf: slot => { asked.push(slot); return { kind: 'usual', slot }; },
+  });
+  assert.deepEqual(asked, ['dinner']);
+  assert.equal(rows[0].ghost, null); // skipped
+  assert.equal(rows[1].ghost, null); // logged
+  assert.equal(rows[2].ghost, null); // snack
+  assert.deepEqual(rows[3].ghost, { kind: 'usual', slot: 'dinner' });
+});
+test('todaySlots: suggest only on the next main meal, and only with a calorie goal', () => {
+  const rows = todaySlots({ goals: G, entries: [e('breakfast', 400, 30)], skipped: [], shares: DEFAULT_SPLIT });
+  assert.deepEqual(rows.map(r => r.showSuggest), [false, true, false, false]);
+  const none = todaySlots({ goals: {}, entries: [], skipped: [], shares: DEFAULT_SPLIT });
+  assert.ok(none.every(r => !r.showSuggest));
+  const done = todaySlots({ goals: G, entries: [], skipped: ['breakfast', 'lunch', 'dinner'], shares: DEFAULT_SPLIT });
+  assert.ok(done.every(r => !r.showSuggest));
+});
+test('todaySlots: budgets add up to the goal', () => {
+  const rows = todaySlots({ goals: G, entries: [], skipped: [], shares: DEFAULT_SPLIT });
+  assert.equal(Math.round(rows.reduce((s, r) => s + r.budget.calories, 0)), 2000);
+});
+test('planMealFor: first meal in the slot, else null', () => {
+  const day = { meals: [{ slot: 'lunch', name: 'A', items: [] }, { slot: 'lunch', name: 'B', items: [] }] };
+  assert.equal(planMealFor(day, 'lunch').name, 'A');
+  assert.equal(planMealFor(day, 'dinner'), null);
+  assert.equal(planMealFor(null, 'lunch'), null);
+});
+test('toggleSkipped: adds, removes, drops empty days, prunes old ones, keeps input', () => {
+  const start = { '2026-11-01': ['lunch'], '2026-12-08': ['dinner'] };
+  const on = toggleSkipped(start, '2026-12-09', 'breakfast');
+  assert.deepEqual(on, { '2026-12-08': ['dinner'], '2026-12-09': ['breakfast'] });
+  assert.deepEqual(start['2026-11-01'], ['lunch']);
+  const two = toggleSkipped(on, '2026-12-09', 'lunch');
+  assert.deepEqual(two['2026-12-09'], ['breakfast', 'lunch']);
+  const off = toggleSkipped(toggleSkipped(two, '2026-12-09', 'breakfast'), '2026-12-09', 'lunch');
+  assert.deepEqual(off, { '2026-12-08': ['dinner'] });
+  assert.deepEqual(toggleSkipped(undefined, '2026-12-09', 'dinner'), { '2026-12-09': ['dinner'] });
+});
+test('burnArcPct: burn against the goal, capped, 0 without burn or goal', () => {
+  assert.equal(burnArcPct(350, 2100), (350 / 2100) * 100);
+  assert.equal(burnArcPct(3000, 2000), 100);
+  assert.equal(burnArcPct(0, 2000), 0);
+  assert.equal(burnArcPct(300, 0), 0);
+  assert.equal(burnArcPct(undefined, 2000), 0);
 });

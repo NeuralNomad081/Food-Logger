@@ -167,13 +167,28 @@ function otherPlans(list) {
   ]);
 }
 
+// Fetch the plans list again (the Today screen reads the active plan from it).
+export async function loadPlans() {
+  plans = await FoodAPI.listPlans();
+  return plans;
+}
+
+export function resetPlans() { plans = []; }
+
+// The active plan's day for a 'YYYY-MM-DD' key, or null. Uses the last loaded list.
+export function getActivePlanDay(dayKey) {
+  const active = plans.find(p => p.active);
+  const i = active ? planDayIndex(active, dayKey) : -1;
+  return i >= 0 ? active.days[i] : null;
+}
+
 // reload: fetch plans again (false when only the shown day changed).
 export async function renderPlan(reload = true) {
   if (!ctx) return;
   const root = $('plan-body');
   if (reload) {
     try {
-      plans = await FoodAPI.listPlans();
+      await loadPlans();
     } catch (err) {
       log.error(err);
       root.replaceChildren(el('p', 'muted', 'Could not load your meal plans. Check your connection.'));

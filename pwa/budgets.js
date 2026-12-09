@@ -9,7 +9,7 @@
 // gets exactly what is left.
 
 import { NUTRIENT_KEYS, sumFoods } from './nutrition.js';
-import { SLOTS, mealTotals } from './plans.js';
+import { SLOTS, SLOT_LABEL, mealTotals } from './plans.js';
 
 export const DEFAULT_SPLIT = { breakfast: 0.25, lunch: 0.35, snack: 0.10, dinner: 0.30 };
 export const MAIN_SLOTS = ['breakfast', 'lunch', 'dinner'];
@@ -88,4 +88,49 @@ export function pruneSkipped(map, todayKey) {
   const out = {};
   for (const [k, v] of Object.entries(map || {})) if (k >= cutoff) out[k] = v;
   return out;
+}
+
+// The Today screen's slot rows, in SLOTS order:
+// [{ slot, label, state, eaten, budget, entries, ghost, showSuggest }].
+// `entries` are today's (any order); each row lists its own oldest first.
+// `ghostOf(slot)` is asked only for open main meals (snacks never get one).
+// The "What should I eat?" button sits on the next main meal, and only when
+// there is a calorie goal to suggest against.
+export function todaySlots({ goals, entries = [], skipped = [], shares = DEFAULT_SPLIT, ghostOf = () => null }) {
+  const budgets = slotBudgets({ goals, entries, skipped, shares });
+  const next = Number(goals?.calories) > 0 ? nextSlot({ entries, skipped }) : null;
+  return SLOTS.map(slot => {
+    const b = budgets[slot];
+    const mine = entries.filter(x => x.meal === slot).sort((x, y) => x.timestamp - y.timestamp);
+    const main = MAIN_SLOTS.includes(slot);
+    return {
+      slot, label: SLOT_LABEL[slot], state: b.state, eaten: b.eaten, budget: b.budget, entries: mine,
+      ghost: main && b.state === 'open' ? ghostOf(slot) || null : null,
+      showSuggest: slot === next,
+    };
+  });
+}
+
+// Today's plan meal for a slot (the first one), or null.
+export function planMealFor(planDay, slot) {
+  return (planDay?.meals || []).find(m => m?.slot === slot) || null;
+}
+
+// Skip or un-skip a main meal for `todayKey`, pruned to SKIP_KEEP_DAYS.
+// Returns a new map; the input is not changed.
+export function toggleSkipped(map, todayKey, slot) {
+  const day = Array.isArray(map?.[todayKey]) ? map[todayKey] : [];
+  const nextDay = day.includes(slot) ? day.filter(s => s !== slot) : [...day, slot];
+  const out = { ...(map || {}) };
+  if (nextDay.length) out[todayKey] = nextDay;
+  else delete out[todayKey];
+  return pruneSkipped(out, todayKey);
+}
+
+// Length (0-100) of the gauge's burn arc: today's burn against the base goal.
+export function burnArcPct(burn, goal) {
+  const b = Number(burn) || 0;
+  const g = Number(goal) || 0;
+  if (b <= 0 || g <= 0) return 0;
+  return Math.min(100, (b / g) * 100);
 }

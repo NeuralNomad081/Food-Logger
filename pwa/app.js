@@ -7,12 +7,14 @@ import { isValidBarcode, decodeBarcodeFromFile } from './barcode.js';
 import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
-import { initPlanner, renderPlan, closePlanEditor, openPlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
+import { initPlanner, renderPlan, closePlanEditor, openPlanEditor, renderEditor as refreshPlanEditor, loadPlans, getActivePlanDay, resetPlans } from './planner.js';
+import { pickShares, todaySlots, planMealFor, toggleSkipped } from './budgets.js';
+import { learnHabits, ghostFor } from './habits.js';
 import { mountScene, unmountScene } from './scene3d.js';
 import { initOnboarding, openOnboarding, needsOnboarding, closeOnboardingSilently } from './onboarding.js';
 import { USUAL_BY_ACTIVITY } from './activity.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, trainingTile, cheatCard, cheatOptions } from './screens.js';
+import { renderToday, slotsView, renderProgress, flower, icon, setFlowerPhoto, trainingCard, trainingTile, cheatCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -86,6 +88,10 @@ let flatFrom = null;
 let flatPromptSeen = false;
 let activityUsual = null; // U snapshot for goals saved without usual_sessions
 let cheatDays = [];
+// Main meals marked skipped (user_metadata.skipped_meals: { [dayKey]: slot[] }).
+let skippedMeals = {};
+// learnHabits result, recomputed only when the entries list or the day changes.
+let habitsCache = { entries: null, day: null, habits: null };
 // Hevy workouts for the Training card. enabled stays null until the server
 // answers; false (any account but the one Hevy is wired to) hides the card.
 let hevy = { enabled: null, workouts: null, at: 0, loading: false };
@@ -411,6 +417,9 @@ function resetSignedOutUI() {
   flatPromptSeen = false;
   activityUsual = null;
   cheatDays = [];
+  skippedMeals = {};
+  habitsCache = { entries: null, day: null, habits: null };
+  resetPlans();
   lastReplay = null;
   thumbUrlCache = new Map();
   $('today-body').innerHTML = '';
@@ -436,6 +445,10 @@ async function refresh() {
     log.warn('could not load activity, keeping previous rows:', err.message);
     return null;
   });
+  // The active meal plan sets today's meal budgets.
+  const plansLoad = loadPlans().catch(err => {
+    log.warn('could not load meal plans, keeping previous list:', err.message);
+  });
   try {
     entries = await FoodAPI.listEntries();
   } catch (err) {
@@ -446,6 +459,7 @@ async function refresh() {
   entriesCache = entries;
   const rows = await activityLoad;
   if (rows) activityRows = rows;
+  await plansLoad;
 
   // Activity-adjusted judging starts the day the first activity shows up.
   // activityFrom is only set in memory once the server has it, so a failed
@@ -682,14 +696,100 @@ function shownLevel() {
   return Math.max(lastReplay?.level || 1, readSeen()?.level || 1);
 }
 
-function renderTodayTab() {
-  if (!lastReplay) return;
+// Habits learned from all entries; hit days come from the last replay.
+function currentHabits(today) {
+  if (habitsCache.entries !== entriesCache || habitsCache.day !== today) {
+    const hitDays = new Set([...lastReplay.days].filter(([, st]) => st === 'hit').map(([k]) => k));
+    habitsCache = { entries: entriesCache, day: today, habits: learnHabits(entriesCache, Date.now(), { hitDays }) };
+  }
+  return habitsCache.habits;
+}
+
+// Today's slot rows: budgets (plan day, else learned split, else default),
+// entries, skips and ghost meals.
+function buildTodaySlots() {
   const today = lastReplay.today.key;
-  renderToday($('today-body'), {
-    r: lastReplay,
+  const now = Date.now();
+  const planDay = getActivePlanDay(today);
+  const habits = currentHabits(today);
+  const { shares } = pickShares({ planDay, learned: habits.split });
+  return todaySlots({
+    goals: lastReplay.today.goals,
     entries: entriesCache.filter(e => localDayKey(e.timestamp) === today),
+    skipped: skippedMeals[today] || [],
+    shares,
+    ghostOf: slot => ghostFor(habits, slot, now, planMealFor(planDay, slot)),
+  });
+}
+
+// What a ghost (or pinned idea) logs as: a copy of the usual entry, or the plan/idea meal.
+function ghostCopy(slot, ghost) {
+  return ghost.kind === 'usual'
+    ? { meal: slot, analysis: copyAnalysis(ghost.entry, 'copy'), tags: ghost.entry.tags || [], note: '' }
+    : { meal: slot, analysis: ideaAnalysis(ghost.meal), tags: [], note: ghost.meal.name || '' };
+}
+
+async function logGhost(slot, ghost) {
+  try {
+    await logCopy(ghostCopy(slot, ghost));
+  } catch (err) {
+    log.error(err);
+    toast(`Could not log the meal: ${err.message}`, 4000);
+  }
+}
+
+function editGhost(slot, ghost) {
+  const { meal, analysis, tags } = ghostCopy(slot, ghost);
+  openEditor('new', null, { prefill: { meal, analysis, tags } });
+}
+
+// Skip / un-skip a main meal today: shown at once, saved, rolled back on failure.
+async function toggleSkip(slot) {
+  if (!lastReplay) return;
+  const prev = skippedMeals;
+  skippedMeals = toggleSkipped(prev, lastReplay.today.key, slot);
+  redrawSlots();
+  try {
+    await FoodAPI.saveSkippedMeals(skippedMeals);
+  } catch (err) {
+    log.error(err);
+    skippedMeals = prev;
+    redrawSlots();
+    toast(`Could not save that: ${err.message}`, 4000);
+  }
+}
+
+// Filled in by the "What should I eat?" sheet.
+function suggestFor(slot) {
+  log.debug('suggest', slot);
+}
+
+function slotHandlers() {
+  return {
     thumbUrls: thumbUrlCache,
     mealRow,
+    pinned: {},
+    onSkip: toggleSkip,
+    onGhostLog: logGhost,
+    onGhostEdit: editGhost,
+    onSuggest: suggestFor,
+  };
+}
+
+// Swap only the slot rows (keeps the gauge from replaying its animation).
+function redrawSlots() {
+  if (currentTab !== 'today') return;
+  const old = $('today-body').querySelector('.slots');
+  if (!old) { renderTodayTab(); return; }
+  old.replaceWith(slotsView(buildTodaySlots(), { goals: lastReplay.today.goals, ...slotHandlers() }));
+}
+
+function renderTodayTab() {
+  if (!lastReplay) return;
+  renderToday($('today-body'), {
+    r: lastReplay,
+    slots: buildTodaySlots(),
+    ...slotHandlers(),
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
     workouts: hevy.workouts,
@@ -1617,6 +1717,9 @@ function applyMetadata(meta) {
   cheatDays = Array.isArray(meta?.cheat_days)
     ? meta.cheat_days.filter(c => c && typeof c.day === 'string' && Number.isFinite(Number(c.at)))
     : [];
+  skippedMeals = meta?.skipped_meals && typeof meta.skipped_meals === 'object' && !Array.isArray(meta.skipped_meals)
+    ? Object.fromEntries(Object.entries(meta.skipped_meals).filter(([k, v]) => validDayKey(k) && Array.isArray(v)))
+    : {};
 }
 
 // Keep the server's copy of this device's time zone current (the nightly

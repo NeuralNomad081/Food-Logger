@@ -50,6 +50,7 @@
   --flame-ink: #B4460B;
   --flame-soft: rgba(255, 170, 110, .32);
   --flame-btn: #C2510F;
+  --ember: #E0561C;     /* workout burn on the gauge */
   --ice: #3D97DA;
   --ice-soft: rgba(108, 184, 240, .26);
   --protein: #7B5CD6;
@@ -127,6 +128,7 @@
   --flame: #FF8A45;
   --flame-ink: #FFA66E;
   --flame-soft: rgba(255, 138, 69, .18);
+  --ember: #FF7A4A;
   --ice: #6CB8F0;
   --ice-soft: rgba(108, 184, 240, .16);
   --protein: #A48BF0;
@@ -1182,6 +1184,7 @@ button:active:not(:disabled) { transform: scale(.96); }
 .gauge-track { stroke: var(--wash); }
 .gauge-fill { stroke: url(#gauge-grad); transition: stroke-dasharray 1s cubic-bezier(.2, .8, .2, 1); }
 .gauge-fill.over { stroke: var(--chili); }
+.gauge-burn { fill: none; stroke: var(--ember); stroke-width: 6; stroke-linecap: round; transition: stroke-dasharray 1s cubic-bezier(.2, .8, .2, 1) .15s; }
 .gauge-center {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding-top: 18px;
@@ -1742,8 +1745,6 @@ html.ob-open, html.ob-open body { overflow: hidden; }
 }
 /* ---------- activity targets and cheat days ---------- */
 .adjust-line { text-align: center; font-size: var(--fs-sm); font-weight: 700; margin-top: 2px; }
-.adjust-line.up { color: var(--basil); }
-.adjust-line.down { color: var(--muted); }
 .adjust-line.cheat-line { color: var(--ink); }
 .st-cheat { background: color-mix(in srgb, var(--turmeric) 24%, transparent); color: var(--ink); }
 .gauge-card.cheat { background-image: linear-gradient(color-mix(in srgb, var(--turmeric) 12%, transparent), transparent 60%); }
@@ -2417,3 +2418,51 @@ body.signed-in { padding-bottom: calc(var(--tabbar-h) + 28px + var(--safe-bottom
 .badge-grid:not(.all) > .folded { display: none; }
 .more-btn { display: block; margin: 12px auto 0; }
 .sheet-option.cancel { background: none; box-shadow: none; }
+
+/* Today: meal slots with budgets, the Skipped chip and ghost meals */
+.slots { display: flex; flex-direction: column; gap: 18px; margin-top: 12px; }
+.slot-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.slot-title { font-family: var(--display); font-size: var(--fs-md); font-weight: 600; letter-spacing: -.02em; }
+.slot-meta { font-size: var(--fs-sm); }
+.slot .slot-meals { margin-top: 6px; }
+.slot-empty { font-size: var(--fs-sm); margin-top: 6px; }
+.slot.is-skipped .slot-title { color: var(--muted); }
+.slot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+
+.skip-chip, .suggest-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 0 13px; border: 0; border-radius: 99px;
+  font-size: var(--fs-sm); font-weight: 600;
+  background: var(--wash); color: var(--muted); box-shadow: var(--glass-edge);
+  transition: background-color var(--t-fast) ease, color var(--t-fast) ease, transform .12s ease;
+}
+.skip-chip:active, .suggest-btn:active { transform: scale(.97); }
+.skip-chip.on { background: color-mix(in srgb, var(--turmeric) 24%, transparent); color: var(--ink); }
+.suggest-btn { background: var(--basil-soft); color: var(--basil); }
+.suggest-btn .icon { width: 16px; height: 16px; }
+:root[data-theme="dark"] .suggest-btn { color: var(--basil-bright); }
+
+.ghost-card, .pinned-card {
+  display: flex; flex-direction: column; gap: 4px; width: 100%;
+  margin-top: 6px; padding: 12px 14px; border: 0; border-radius: var(--r-lg);
+  text-align: left; color: var(--ink);
+  background: var(--sheen), var(--glass);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-card);
+}
+.ghost-card {
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation;
+  outline: 1.5px dashed var(--line); outline-offset: -1.5px;
+}
+.ghost { opacity: .55; transition: opacity var(--t-fast) ease, transform .12s ease; }
+.ghost:active { opacity: .8; transform: scale(.99); }
+.ghost:disabled { cursor: default; }
+.ghost-main { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.ghost-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost-kcal { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
+.ghost-when { font-size: var(--fs-xs); }
+.pinned-actions { display: flex; gap: 8px; }
+.pinned-actions .secondary-btn { margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .gauge-burn, .ghost, .skip-chip, .suggest-btn { transition: none; }
+}
