@@ -8,6 +8,7 @@ import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
+import { USUAL_BY_ACTIVITY } from './activity.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
 import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
@@ -79,6 +80,7 @@ let lastReplay = null;
 // (user_metadata.cheat_days: [{ day, at }]).
 let activityRows = [];
 let activityFrom = null;
+let activityUsual = null; // U snapshot for goals saved without usual_sessions
 let cheatDays = [];
 // Hevy workouts for the Training card. enabled stays null until the server
 // answers; false (any account but the one Hevy is wired to) hides the card.
@@ -399,6 +401,7 @@ function resetSignedOutUI() {
   gameSeenServer = null;
   activityRows = [];
   activityFrom = null;
+  activityUsual = null;
   cheatDays = [];
   lastReplay = null;
   thumbUrlCache = new Map();
@@ -437,10 +440,38 @@ async function refresh() {
   if (rows) activityRows = rows;
 
   // Activity-adjusted judging starts the day the first activity shows up.
-  if (activityRows.length && !activityFrom) {
-    activityFrom = localDayKey();
-    FoodAPI.saveActivityFrom(activityFrom).then(() => log.info('activity_from set:', activityFrom))
-      .catch(err => log.warn('could not save activity_from:', err.message));
+  // activityFrom is only set in memory once the server has it, so a failed
+  // save can't make this session judge days the next one won't.
+  let usualForReplay = activityUsual;
+  if (activityRows.length) {
+    try {
+      if (!activityFrom) {
+        // Re-read first: another device may already have set an earlier day.
+        const meta = await FoodAPI.getUserMetadata();
+        const stored = validDayKey(meta.activity_from);
+        if (stored) {
+          activityFrom = stored;
+          activityUsual = validUsual(meta.activity_usual);
+        } else {
+          const key = localDayKey();
+          const usual = USUAL_BY_ACTIVITY[(meta.profile || profile)?.activity] ?? 0;
+          await FoodAPI.saveActivityFrom(key, usual);
+          activityFrom = key;
+          activityUsual = usual;
+          log.info('activity_from set:', key);
+        }
+      }
+      // Accounts from before the snapshot existed: freeze it once.
+      if (activityFrom && activityUsual === null) {
+        const usual = USUAL_BY_ACTIVITY[profile?.activity] ?? 0;
+        usualForReplay = usual;
+        await FoodAPI.saveActivityUsual(usual);
+        activityUsual = usual;
+      }
+    } catch (err) {
+      log.warn('could not save activity_from:', err.message);
+    }
+    if (usualForReplay === null) usualForReplay = activityUsual;
   }
 
   // Users who set goals before the game: count them from their first meal.
@@ -455,7 +486,7 @@ async function refresh() {
 
   const prevStatus = lastReplay?.today.status;
   lastReplay = replay(entries, goalHistory, Date.now(), {
-    activityRows, activityFrom, fallbackActivity: profile?.activity, cheatDays,
+    activityRows, activityFrom, fallbackUsual: usualForReplay ?? undefined, cheatDays,
   });
   log.debug('replay', { streak: lastReplay.streak, freezes: lastReplay.freezes, xp: lastReplay.xp, level: lastReplay.level, today: lastReplay.today.status });
   renderHeader(prevStatus);
@@ -512,8 +543,6 @@ async function reloadActivityAfterSync() {
   }
 }
 
-const CHEAT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-
 async function saveCheatDays(next) {
   const prev = cheatDays;
   cheatDays = next;
@@ -526,13 +555,13 @@ async function saveCheatDays(next) {
   await refresh();
 }
 
-// Spend a cheat token on a day (one entry per day, old ones dropped).
+// Spend a cheat token on a day (one entry per day; entries are never pruned,
+// the replay re-judges every past cheat day from them).
 // Only today and tomorrow can be set.
 async function useCheatDay(day) {
   const today = localDayKey();
   if (day !== today && day !== addDays(today, 1)) return;
-  const now = Date.now();
-  const next = cheatDays.filter(c => c.day !== day && now - c.at < CHEAT_KEEP_MS).concat({ day, at: now });
+  const next = cheatDays.filter(c => c.day !== day).concat({ day, at: Date.now() });
   try {
     await saveCheatDays(next);
     toast('Cheat day set');
@@ -543,8 +572,7 @@ async function useCheatDay(day) {
 }
 
 async function cancelCheatDay(day) {
-  const now = Date.now();
-  const next = cheatDays.filter(c => c.day !== day && now - c.at < CHEAT_KEEP_MS);
+  const next = cheatDays.filter(c => c.day !== day);
   try {
     await saveCheatDays(next);
     toast('Cheat day cancelled');
@@ -1448,12 +1476,16 @@ if ('serviceWorker' in navigator && isLocalHost && !swForced) {
 
 /* ---------- signed-in setup ---------- */
 
+const validDayKey = v => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
+const validUsual = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
 function applyMetadata(meta) {
   goals = sanitizeGoals(meta?.goals);
   profile = meta?.profile || null;
   if (Array.isArray(meta?.goal_history) && meta.goal_history.length) goalHistory = meta.goal_history;
   gameSeenServer = meta?.game_seen || null;
-  activityFrom = /^\d{4}-\d{2}-\d{2}$/.test(meta?.activity_from || '') ? meta.activity_from : null;
+  activityFrom = validDayKey(meta?.activity_from);
+  activityUsual = validUsual(meta?.activity_usual);
   cheatDays = Array.isArray(meta?.cheat_days)
     ? meta.cheat_days.filter(c => c && typeof c.day === 'string' && Number.isFinite(Number(c.at)))
     : [];

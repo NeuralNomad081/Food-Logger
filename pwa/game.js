@@ -147,10 +147,10 @@ export function levelForXp(xp) {
 
 // Per-day targets, training plan and bank for the replay. With no
 // activityFrom every day keeps its base goals and nothing is deposited.
-function activityModel(history, { activityRows = [], activityFrom = null, fallbackActivity = null }) {
+function activityModel(history, { activityRows = [], activityFrom = null, fallbackActivity = null, fallbackUsual = null }) {
   const firstKey = history?.length ? history[0].from : null;
   const usualForWeek = monday =>
-    usualSessions(goalsForDay(history, firstKey && monday < firstKey ? firstKey : monday), fallbackActivity);
+    usualSessions(goalsForDay(history, firstKey && monday < firstKey ? firstKey : monday), fallbackActivity, fallbackUsual);
   const plans = activityFrom ? planDays(activityRows, usualForWeek) : new Map();
   const applies = key => !!activityFrom && key >= activityFrom;
 
@@ -195,7 +195,7 @@ const cheatReason = (tokens, need, bank) =>
 
 /* ---------- the replay ---------- */
 
-// opts: { activityRows, activityFrom, fallbackActivity, cheatDays: [{ day }] }
+// opts: { activityRows, activityFrom, fallbackUsual (number, beats fallbackActivity), fallbackActivity, cheatDays: [{ day }] }
 export function replay(entries, history, now, opts = {}) {
   const todayKey = localDayKey(now);
   const tomorrowKey = addDays(todayKey, 1);
@@ -286,10 +286,12 @@ export function replay(entries, history, now, opts = {}) {
   const tToday = model.target(todayKey);
   const tTomorrow = model.target(tomorrowKey);
   const bankToday = model.bankAt(todayKey, lastSpend);
-  const bank = model.bankAt(tomorrowKey, lastSpend);
   const todayCeiling = cheatDays.has(todayKey) ? model.cheatCeiling(tToday, tokens, bankToday) : null;
+  // A valid cheat today spends the bank, so tomorrow starts from empty.
+  const bank = model.bankAt(tomorrowKey, lastSpend); // shown as-is
+  const bankTomorrow = todayCeiling !== null ? model.bankAt(tomorrowKey, todayKey) : bank;
   const tomorrowCeiling = cheatDays.has(tomorrowKey)
-    ? model.cheatCeiling(tTomorrow, tokens, bank, todayCeiling !== null ? 2 : 1) : null;
+    ? model.cheatCeiling(tTomorrow, tokens, bankTomorrow, todayCeiling !== null ? 2 : 1) : null;
   const cheatPlan = [];
   if (cheatDays.has(todayKey)) cheatPlan.push({ day: todayKey, valid: todayCeiling !== null, ceiling: todayCeiling });
   if (cheatDays.has(tomorrowKey)) cheatPlan.push({ day: tomorrowKey, valid: tomorrowCeiling !== null, ceiling: tomorrowCeiling });
@@ -300,7 +302,7 @@ export function replay(entries, history, now, opts = {}) {
   // The ceilings a redemption would get now (null when not allowed).
   const cheatOffer = {
     today: model.cheatCeiling(tToday, tokens, bankToday),
-    tomorrow: model.cheatCeiling(tTomorrow, tokens, bank, todayCeiling !== null ? 2 : 1),
+    tomorrow: model.cheatCeiling(tTomorrow, tokens, bankTomorrow, todayCeiling !== null ? 2 : 1),
   };
   // Workout id -> true for a usual session, false for an extra one, as judged.
   const sessionUsual = new Map();
@@ -336,7 +338,7 @@ export function replay(entries, history, now, opts = {}) {
     week: weekNow, cheatPlan, cheatOffer, sessionUsual,
     canCheat: {
       today: cheatReason(tokens, 1, bankToday),
-      tomorrow: cheatReason(tokens, todayCeiling !== null ? 2 : 1, bank),
+      tomorrow: cheatReason(tokens, todayCeiling !== null ? 2 : 1, bankTomorrow),
     },
   };
 }

@@ -510,3 +510,52 @@ test('replay: an unresolved cheat day reserves its token', () => {
   assert.equal(today.canCheat.today, 'No cheat days collected yet');
   assert.deepEqual(today.cheatPlan[0], { day: '2026-12-13', valid: false, ceiling: null });
 });
+
+/* ---------- final-review fixes ---------- */
+
+test('replay: fallbackUsual fixes earlier weeks whatever the profile activity does later', () => {
+  // Goals saved before the feature carry no usual_sessions.
+  const h = [{ from: '2026-11-30', goals: { calories: 2000 } }];
+  const e = [meal('2026-12-03', 12, done(2150)), ...daysOf('2026-12-04', 5)];
+  const run = fallbackActivity => replay(e, h, NOW, { activityFrom: '2026-11-30', fallbackUsual: 4, fallbackActivity });
+  const a = run('sedentary');
+  const b = run('very_active');
+  assert.deepEqual(a.days, b.days);
+  assert.equal(a.targets.get('2026-12-03').goals.calories, 1885, 'U 4 from the snapshot');
+  assert.equal(a.streak, b.streak);
+  // The snapshot wins over the live activity; without one the old fallback still applies.
+  const legacy = replay(e, h, NOW, { activityFrom: '2026-11-30', fallbackActivity: 'moderate' });
+  assert.equal(legacy.targets.get('2026-12-03').goals.calories, 1885);
+});
+
+test('replay: back-to-back cheat days need the bank today\'s cheat will empty', () => {
+  // 25 hits from 11-25 earn 2 tokens; an extra 1200 kcal session on 12-19 banks 600.
+  const entries = [...daysOf('2026-11-25', 24), meal('2026-12-19', 12, done(2600))];
+  const opts = { activityRows: [row('2026-12-19', 1200)], activityFrom: '2026-11-25' };
+  const base = replay(entries, G0, at('2026-12-20'), opts);
+  assert.equal(base.tokens, 2);
+  assert.equal(base.bank, 600);
+  const r = replay(entries, G0, at('2026-12-20'),
+    { ...opts, cheatDays: [{ day: '2026-12-20' }, { day: '2026-12-21' }] });
+  assert.deepEqual(r.cheatPlan, [
+    { day: '2026-12-20', valid: true, ceiling: 2600 },
+    { day: '2026-12-21', valid: false, ceiling: null },
+  ]);
+  assert.equal(r.cheatOffer.tomorrow, null);
+  const onlyToday = replay(entries, G0, at('2026-12-20'), { ...opts, cheatDays: [{ day: '2026-12-20' }] });
+  assert.equal(onlyToday.cheatOffer.tomorrow, null);
+});
+
+test('replay: a cheat day within the ceiling but under 90% protein is a miss and spends the token', () => {
+  const G = [{ from: '2026-11-01', goals: { calories: 2000, protein_g: 100 } }];
+  const entries = [...daysOf('2026-12-01', 10, 2000, { protein_g: 100 }),
+    meal('2026-12-11', 12, done(2600, 100)), meal('2026-12-12', 12, done(2500, 50))];
+  const r = replay(entries, G, at('2026-12-13'), {
+    activityRows: [row('2026-12-11', 1200)], activityFrom: '2026-12-01', cheatDays: [{ day: '2026-12-12' }],
+  });
+  assert.notEqual(r.days.get('2026-12-12'), 'cheat');
+  assert.equal(r.days.get('2026-12-12'), 'frozen'); // miss, covered by the 7-day freeze
+  assert.equal(r.tokens, 0);
+  assert.equal(r.bank, 0);
+  assert.ok(!r.badges.has('treat_day'));
+});

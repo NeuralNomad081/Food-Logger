@@ -115,10 +115,23 @@ export const FoodAPI = {
     assertOk(error, 'saveCheatDays:');
   },
 
-  // The day activity-adjusted judging starts, 'YYYY-MM-DD'.
-  async saveActivityFrom(key) {
-    const { error } = await sb.auth.updateUser({ data: { activity_from: key } });
+  // The day activity-adjusted judging starts, 'YYYY-MM-DD', with the weekly
+  // usual-session count (U) older goals fall back to, in one write.
+  async saveActivityFrom(key, usual) {
+    const { error } = await sb.auth.updateUser({ data: { activity_from: key, activity_usual: usual } });
     assertOk(error, 'saveActivityFrom:');
+  },
+
+  async saveActivityUsual(usual) {
+    const { error } = await sb.auth.updateUser({ data: { activity_usual: usual } });
+    assertOk(error, 'saveActivityUsual:');
+  },
+
+  // Fresh user_metadata from the server (not the cached session copy).
+  async getUserMetadata() {
+    const { data, error } = await sb.auth.getUser();
+    assertOk(error, 'getUserMetadata:');
+    return data?.user?.user_metadata || {};
   },
 
   // What the game has already celebrated: { streak, level, badges[], at }.

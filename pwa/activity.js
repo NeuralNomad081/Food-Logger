@@ -12,9 +12,13 @@ const EARN_BACK = 0.5;
 const CARB_FLOOR = 0.5;
 const round5 = x => Math.round(x / 5) * 5;
 
-export function usualSessions(goals, fallbackActivity) {
+// Goals without usual_sessions use fallbackUsual (a saved snapshot) when it
+// is a number, else the level for fallbackActivity, else 0.
+export function usualSessions(goals, fallbackActivity, fallbackUsual = null) {
   const u = goals?.usual_sessions;
-  return typeof u === 'number' && Number.isFinite(u) ? u : (USUAL_BY_ACTIVITY[fallbackActivity] ?? 0);
+  if (typeof u === 'number' && Number.isFinite(u)) return u;
+  if (typeof fallbackUsual === 'number' && Number.isFinite(fallbackUsual)) return fallbackUsual;
+  return USUAL_BY_ACTIVITY[fallbackActivity] ?? 0;
 }
 
 // Monday on or before `key`.
