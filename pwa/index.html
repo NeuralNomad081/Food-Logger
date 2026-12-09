@@ -53,6 +53,7 @@
       <symbol id="b-bolt" viewBox="0 0 24 24"><path d="M13.5 3 5.5 13.5H11L10 21l8-10.5h-5.5z"/></symbol>
       <symbol id="b-camera" viewBox="0 0 24 24"><use href="#i-camera"/></symbol>
       <symbol id="b-rise" viewBox="0 0 24 24"><path d="M4 17.5 9.5 12l3.5 3.5L20 8.5M14.5 8.5H20V14"/></symbol>
+      <symbol id="b-treat" viewBox="0 0 24 24"><path d="M4.5 6.2C9.5 3.6 14.5 3.6 19.5 6.2L12 20.5z"/><path d="M4.9 8.2c4.8-2 9.4-2 14.2 0"/><circle cx="10.5" cy="10.8" r=".9" fill="currentColor"/><circle cx="13.8" cy="12.6" r=".9" fill="currentColor"/><circle cx="11.8" cy="15.4" r=".8" fill="currentColor"/></symbol>
     </defs>
   </svg>
 
@@ -190,6 +191,16 @@
       <button type="submit" class="primary-btn" id="goals-save">Save goals</button>
       <button type="button" class="sheet-option cancel" id="goals-cancel">Cancel</button>
     </form>
+  </div>
+
+  <!-- Use a cheat day -->
+  <div id="cheat-sheet" class="sheet-backdrop" hidden>
+    <div class="sheet" role="dialog" aria-labelledby="cheat-title">
+      <h2 class="sheet-title" id="cheat-title">Use a cheat day</h2>
+      <p class="muted sheet-hint">Spends one cheat token and your bank. You still need to hit your protein.</p>
+      <div id="cheat-options" class="cheat-options"></div>
+      <button type="button" class="sheet-option cancel" id="cheat-cancel">Cancel</button>
+    </div>
   </div>
 
   <!-- New meal plan: choose how -->

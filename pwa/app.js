@@ -9,8 +9,9 @@ import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, openPlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
 import { initOnboarding, openOnboarding, needsOnboarding, closeOnboardingSilently } from './onboarding.js';
+import { USUAL_BY_ACTIVITY } from './activity.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard } from './screens.js';
+import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -75,6 +76,13 @@ let currentTab = tabFromHash();
 let goalHistory = [];
 let gameSeenServer = null;
 let lastReplay = null;
+// Activity (activity_days rows, synced from Hevy), the day activity-adjusted
+// judging starts (user_metadata.activity_from) and spent cheat days
+// (user_metadata.cheat_days: [{ day, at }]).
+let activityRows = [];
+let activityFrom = null;
+let activityUsual = null; // U snapshot for goals saved without usual_sessions
+let cheatDays = [];
 // Hevy workouts for the Training card. enabled stays null until the server
 // answers; false (any account but the one Hevy is wired to) hides the card.
 let hevy = { enabled: null, workouts: null, at: 0, loading: false };
@@ -387,12 +395,16 @@ function resetSignedOutUI() {
   closeOnboardingSilently();
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
   entriesCache = [];
   profile = null;
   currentTab = 'today';
   goalHistory = [];
   gameSeenServer = null;
+  activityRows = [];
+  activityFrom = null;
+  activityUsual = null;
+  cheatDays = [];
   lastReplay = null;
   thumbUrlCache = new Map();
   $('today-body').innerHTML = '';
@@ -414,6 +426,10 @@ function resetSignedOutUI() {
 async function refresh() {
   revokeUrls();
   let entries;
+  const activityLoad = FoodAPI.listActivity().catch(err => {
+    log.warn('could not load activity, keeping previous rows:', err.message);
+    return null;
+  });
   try {
     entries = await FoodAPI.listEntries();
   } catch (err) {
@@ -422,6 +438,43 @@ async function refresh() {
     return;
   }
   entriesCache = entries;
+  const rows = await activityLoad;
+  if (rows) activityRows = rows;
+
+  // Activity-adjusted judging starts the day the first activity shows up.
+  // activityFrom is only set in memory once the server has it, so a failed
+  // save can't make this session judge days the next one won't.
+  let usualForReplay = activityUsual;
+  if (activityRows.length) {
+    try {
+      if (!activityFrom) {
+        // Re-read first: another device may already have set an earlier day.
+        const meta = await FoodAPI.getUserMetadata();
+        const stored = validDayKey(meta.activity_from);
+        if (stored) {
+          activityFrom = stored;
+          activityUsual = validUsual(meta.activity_usual);
+        } else {
+          const key = localDayKey();
+          const usual = USUAL_BY_ACTIVITY[(meta.profile || profile)?.activity] ?? 0;
+          await FoodAPI.saveActivityFrom(key, usual);
+          activityFrom = key;
+          activityUsual = usual;
+          log.info('activity_from set:', key);
+        }
+      }
+      // Accounts from before the snapshot existed: freeze it once.
+      if (activityFrom && activityUsual === null) {
+        const usual = USUAL_BY_ACTIVITY[profile?.activity] ?? 0;
+        usualForReplay = usual;
+        await FoodAPI.saveActivityUsual(usual);
+        activityUsual = usual;
+      }
+    } catch (err) {
+      log.warn('could not save activity_from:', err.message);
+    }
+    if (usualForReplay === null) usualForReplay = activityUsual;
+  }
 
   // Users who set goals before the game: count them from their first meal.
   if (!goalHistory.length) {
@@ -434,7 +487,9 @@ async function refresh() {
   }
 
   const prevStatus = lastReplay?.today.status;
-  lastReplay = replay(entries, goalHistory, Date.now());
+  lastReplay = replay(entries, goalHistory, Date.now(), {
+    activityRows, activityFrom, fallbackUsual: usualForReplay ?? undefined, cheatDays,
+  });
   log.debug('replay', { streak: lastReplay.streak, freezes: lastReplay.freezes, xp: lastReplay.xp, level: lastReplay.level, today: lastReplay.today.status });
   renderHeader(prevStatus);
 
@@ -450,7 +505,7 @@ async function refresh() {
 // (a full redraw would replay the gauge animation).
 function placeTrainingCard() {
   const root = $('today-body');
-  const card = trainingCard(hevy.workouts, lastReplay.today.key);
+  const card = trainingCard(hevy.workouts, lastReplay.today.key, lastReplay.sessionUsual);
   const old = root.querySelector('.training-card');
   if (old) old.replaceWith(card);
   else root.querySelector('.section-head')?.before(card);
@@ -467,10 +522,65 @@ async function loadWorkouts() {
     hevy.at = Date.now();
     log.debug('hevy', hevy.enabled ? `${hevy.workouts.length} workouts` : 'not enabled');
     if (hevy.workouts && lastReplay) placeTrainingCard();
+    if (hevy.enabled) await reloadActivityAfterSync();
   } catch (err) {
     log.warn('could not load Hevy workouts:', err.message);
   } finally {
     hevy.loading = false;
+  }
+}
+
+const activitySignature = rows => rows.map(r => `${r.day}:${r.burn_kcal}`).join('|');
+
+// The Hevy call syncs activity_days on the server; if that changed the rows,
+// replay with them. The TTL on loadWorkouts keeps this from looping.
+async function reloadActivityAfterSync() {
+  try {
+    const rows = await FoodAPI.listActivity();
+    if (activitySignature(rows) === activitySignature(activityRows)) return;
+    log.debug('activity changed after sync', rows.length);
+    await refresh();
+  } catch (err) {
+    log.warn('could not reload activity after sync:', err.message);
+  }
+}
+
+async function saveCheatDays(next) {
+  const prev = cheatDays;
+  cheatDays = next;
+  try {
+    await FoodAPI.saveCheatDays(next);
+  } catch (err) {
+    cheatDays = prev;
+    throw err;
+  }
+  await refresh();
+}
+
+// Spend a cheat token on a day (one entry per day; entries are never pruned,
+// the replay re-judges every past cheat day from them).
+// Only today and tomorrow can be set.
+async function useCheatDay(day) {
+  const today = localDayKey();
+  if (day !== today && day !== addDays(today, 1)) return;
+  const next = cheatDays.filter(c => c.day !== day).concat({ day, at: Date.now() });
+  try {
+    await saveCheatDays(next);
+    toast('Cheat day set');
+  } catch (err) {
+    log.error(err);
+    toast(`Could not set the cheat day: ${err.message}`, 4000);
+  }
+}
+
+async function cancelCheatDay(day) {
+  const next = cheatDays.filter(c => c.day !== day);
+  try {
+    await saveCheatDays(next);
+    toast('Cheat day cancelled');
+  } catch (err) {
+    log.error(err);
+    toast(`Could not cancel the cheat day: ${err.message}`, 4000);
   }
 }
 
@@ -507,13 +617,34 @@ function renderTodayTab() {
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
     workouts: hevy.workouts,
+    sessionPlan: lastReplay.sessionUsual,
   });
 }
 
 function renderProgressTab() {
   if (!lastReplay) return;
-  renderProgress($('progress-body'), { r: { ...lastReplay, level: shownLevel() }, seen: readSeen(), entries: entriesCache });
+  renderProgress($('progress-body'), {
+    r: { ...lastReplay, level: shownLevel() }, seen: readSeen(), entries: entriesCache,
+    showCheat: activityRows.length > 0,
+    onUseCheat: openCheatSheet,
+    onCancelCheat: cancelCheatDay,
+  });
 }
+
+/* ---------- cheat-day sheet ---------- */
+
+function closeCheatSheet() { $('cheat-sheet').hidden = true; }
+
+function openCheatSheet() {
+  if (!lastReplay) return;
+  const r = lastReplay;
+  $('cheat-options').replaceChildren(...cheatOptions(r, {
+    onPick: key => { closeCheatSheet(); useCheatDay(key); },
+  }));
+  $('cheat-sheet').hidden = false;
+}
+$('cheat-cancel').addEventListener('click', closeCheatSheet);
+$('cheat-sheet').addEventListener('click', e => { if (e.target === $('cheat-sheet')) closeCheatSheet(); });
 
 // Goal history with today's goals set. If entries never loaded (offline
 // start), load them first so the migration isn't lost.
@@ -536,7 +667,7 @@ let celebrating = false;
 async function checkCelebrations() {
   if (!lastReplay || !session || celebrating) return;
   const due = celebrationsDue(lastReplay, readSeen());
-  const any = due.firstRun || due.streakGain || due.streakLost || due.levelUps.length || due.newBadges.length;
+  const any = due.firstRun || due.streakGain || due.streakLost || due.levelUps.length || due.newBadges.length || due.newTokens;
   if (!any) return;
   // Local copy first, so a failed server save can't replay these.
   localStorage.setItem(seenKey(), JSON.stringify(due.nextSeen));
@@ -557,6 +688,7 @@ async function checkCelebrations() {
       const b = BADGES.find(x => x.id === id);
       if (b) await queueOverlay('badge', b);
     }
+    for (let i = 0; i < due.newTokens; i++) await queueOverlay('token', { tokens: lastReplay.tokens });
   } finally {
     celebrating = false;
     if (currentTab === 'progress') renderProgressTab();
@@ -599,7 +731,7 @@ function daySummary(day) {
     ]),
   ]);
   const state = day.key && lastReplay?.days.get(day.key);
-  const VERDICT = { hit: ['Goals hit', 'i-flame'], frozen: ['Freeze used', 'i-ice'], miss: ['Missed', 'i-target'], unresolved: ['Fix a meal', 'i-pencil'] };
+  const VERDICT = { hit: ['Goals hit', 'i-flame'], frozen: ['Freeze used', 'i-ice'], miss: ['Missed', 'i-target'], unresolved: ['Fix a meal', 'i-pencil'], cheat: ['Cheat day', 'b-treat'] };
   if (VERDICT[state]) {
     head.firstChild.appendChild(el('span', `verdict v-${state}`, [icon(VERDICT[state][1]), el('span', null, VERDICT[state][0])]));
   }
@@ -648,6 +780,9 @@ function sanitizeGoals(raw) {
     const n = Math.round(Number(raw?.[k]));
     if (Number.isFinite(n) && n > 0) out[k] = n;
   }
+  // Usual training sessions a week: an integer 0-14 (0 means none, so keep it).
+  const u = Number(raw?.usual_sessions);
+  if (raw?.usual_sessions != null && Number.isInteger(u) && u >= 0 && u <= 14) out.usual_sessions = u;
   return out;
 }
 
@@ -673,6 +808,7 @@ els.goalsForm.addEventListener('submit', async e => {
   els.goalsSave.disabled = true;
   try {
     if (goals.fiber_g) next.fiber_g = goals.fiber_g;
+    if (goals.usual_sessions != null) next.usual_sessions = goals.usual_sessions;
     const history = await goalHistoryWith(next);
     goals = sanitizeGoals(await FoodAPI.saveGoals(next, history));
     goalHistory = history;
@@ -748,6 +884,7 @@ els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 // Ordered by z-index, highest first.
 const ESC_CLOSERS = [
   ['lightbox', () => { els.lightbox.hidden = true; }],
+  ['cheat-sheet', closeCheatSheet],
   ['goals-sheet', () => $('goals-cancel').click()],
   ['source-sheet', () => $('source-cancel').click()],
   ['plan-source-sheet', () => $('plan-new-cancel').click()],
@@ -1341,11 +1478,19 @@ if ('serviceWorker' in navigator && isLocalHost && !swForced) {
 
 /* ---------- signed-in setup ---------- */
 
+const validDayKey = v => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
+const validUsual = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
 function applyMetadata(meta) {
   goals = sanitizeGoals(meta?.goals);
   profile = meta?.profile || null;
   if (Array.isArray(meta?.goal_history) && meta.goal_history.length) goalHistory = meta.goal_history;
   gameSeenServer = meta?.game_seen || null;
+  activityFrom = validDayKey(meta?.activity_from);
+  activityUsual = validUsual(meta?.activity_usual);
+  cheatDays = Array.isArray(meta?.cheat_days)
+    ? meta.cheat_days.filter(c => c && typeof c.day === 'string' && Number.isFinite(Number(c.at)))
+    : [];
 }
 
 // Keep the server's copy of this device's time zone current (the nightly

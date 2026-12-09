@@ -180,6 +180,27 @@ drop policy if exists "day_reviews_select_own" on public.day_reviews;
 create policy "day_reviews_select_own" on public.day_reviews
   for select to authenticated using ((select auth.uid()) = user_id);
 
+-- ============ activity days (synced training) ============
+-- One row per user per local calendar day, written only by the server
+-- (Hevy sync); users can read their own. No write policies by design.
+
+create table if not exists public.activity_days (
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  day         date not null,                       -- the user's local date
+  workouts    jsonb not null default '[]'::jsonb,  -- [{id, title, start_time, minutes, burn_kcal, kind}]
+  minutes     int not null default 0,
+  burn_kcal   int not null default 0,
+  source      text not null default 'hevy',
+  synced_at   timestamptz not null default now(),
+  primary key (user_id, day)
+);
+
+alter table public.activity_days enable row level security;
+
+drop policy if exists "activity_days_select_own" on public.activity_days;
+create policy "activity_days_select_own" on public.activity_days
+  for select to authenticated using ((select auth.uid()) = user_id);
+
 -- ============ meal plans ============
 -- days: [{label, meals: [{slot, name, items: [{name, quantity, calories,
 -- protein_g, carbs_g, fat_g}]}]}]. At most one active plan per user.

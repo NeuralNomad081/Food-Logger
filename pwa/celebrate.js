@@ -137,6 +137,16 @@ function content(kind, data) {
         nodes: [el('p', 'ov-kicker', 'Badge unlocked'), el('h2', 'ov-title', data.name), el('p', 'ov-sub', data.desc)],
         confetti: true,
       };
+    case 'token':
+      return {
+        cls: 'ov-token', art: el('div', 'ov-medal badge-medal', [iconArt('b-treat', 'ov-medal-icon')]),
+        nodes: [
+          el('p', 'ov-kicker', 'Cheat day'),
+          el('h2', 'ov-title', 'Cheat day earned!'),
+          el('p', 'ov-sub', `You hold ${data.tokens} of 3.`),
+        ],
+        confetti: true,
+      };
     case 'welcome':
       return {
         cls: 'ov-welcome', art: el('div', 'ov-flame', [flameArt('ov-flame-icon')]),

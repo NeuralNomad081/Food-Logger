@@ -14,9 +14,25 @@
  *   unresolved for 3 days, then is judged on what was measured.
  * - +1 freeze each time the streak reaches a multiple of 7 (max 2); a miss
  *   spends one if held.
+ *
+ * Activity and cheat days (docs/superpowers/specs/2026-12-09-activity-targets-cheat-days-design.md),
+ * only for days on or after opts.activityFrom; earlier days are judged as above:
+ * - Each day is judged against its activity-adjusted target (activity.js),
+ *   with U usual sessions per Mon–Sun week from that week's goals.
+ * - Tokens (max 3, extras lost): +1 every 10 hit days, +1 per finished
+ *   strong week (U > 0, sessions ≥ U, at least 5 hit days).
+ * - Bank at the start of a day: deposits of the 14 days before it, after
+ *   the last spend.
+ * - A redemption (opts.cheatDays) is valid when its day starts with a token
+ *   and a bank of at least 100 kcal. That day: a normal hit stays a hit
+ *   (nothing spent); else calories within target + min(bank, 50 % of the
+ *   base goal) and protein met is 'cheat' (streak kept, not grown); else a
+ *   miss. Cheat or miss spends the token and empties the bank; a cheat day
+ *   still unresolved holds them until it is judged (a hit refunds).
  */
 import { NUTRIENT_KEYS } from './nutrition.js';
 import { localDayKey, addDays } from './ui.js';
+import { usualSessions, weekStart, planDays, adjustTargets, MIN_BANK_KCAL } from './activity.js';
 
 const MAX_FREEZES = 2;
 const UNRESOLVED_DAYS = 3;
@@ -26,6 +42,13 @@ const XP_HIT = 50;
 const XP_STREAK_STEP = 5;
 const XP_STREAK_CAP = 50;
 const STREAK_BADGES = [3, 7, 14, 30, 100];
+const MAX_TOKENS = 3;
+const HITS_PER_TOKEN = 10;
+const STRONG_WEEK_HITS = 5;
+const BANK_DAYS = 14;
+const CHEAT_CAP = 0.5;
+const NO_TOKENS = 'No cheat days collected yet';
+const NO_BANK = 'Bank more extra training first';
 
 export const BADGES = [
   { id: 'first_bite', name: 'First bite', desc: 'Log your first meal', icon: 'b-bite' },
@@ -38,6 +61,7 @@ export const BADGES = [
   { id: 'protein_pro', name: 'Protein pro', desc: 'Meet your protein goal 7 days in a row', icon: 'b-bolt' },
   { id: 'shutterbug', name: 'Shutterbug', desc: 'Log 50 meals', icon: 'b-camera' },
   { id: 'comeback', name: 'Comeback', desc: 'Hit your goals the day after a streak reset', icon: 'b-rise' },
+  { id: 'treat_day', name: 'Treat day', desc: 'Enjoy your first cheat day', icon: 'b-treat' },
 ];
 
 /* ---------- goal history ---------- */
@@ -119,10 +143,64 @@ export function levelForXp(xp) {
   return { level, into: xp - threshold(level), needed: threshold(level + 1) - threshold(level) };
 }
 
+/* ---------- activity model ---------- */
+
+// Per-day targets, training plan and bank for the replay. With no
+// activityFrom every day keeps its base goals and nothing is deposited.
+function activityModel(history, { activityRows = [], activityFrom = null, fallbackActivity = null, fallbackUsual = null }) {
+  const firstKey = history?.length ? history[0].from : null;
+  const usualForWeek = monday =>
+    usualSessions(goalsForDay(history, firstKey && monday < firstKey ? firstKey : monday), fallbackActivity, fallbackUsual);
+  const plans = activityFrom ? planDays(activityRows, usualForWeek) : new Map();
+  const applies = key => !!activityFrom && key >= activityFrom;
+
+  // -> { goals, delta, reason, base } (delta 0, reason null before activityFrom)
+  const target = key => {
+    const base = goalsForDay(history, key);
+    if (!applies(key)) return { goals: base, delta: 0, reason: null, base };
+    return { ...adjustTargets(base, plans.get(key), usualForWeek(weekStart(key))), base };
+  };
+
+  // Sessions trained on days of the week starting `monday` that count.
+  const sessionsInWeek = monday => {
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+      const k = addDays(monday, i);
+      if (applies(k)) n += plans.get(k)?.sessions.length || 0;
+    }
+    return n;
+  };
+
+  // Bank at the start of `key`: deposits in [key−14, key−1] after the last spend.
+  const bankAt = (key, lastSpend) => {
+    let sum = 0;
+    for (let i = 1; i <= BANK_DAYS; i++) {
+      const k = addDays(key, -i);
+      if (applies(k) && (!lastSpend || k > lastSpend)) sum += plans.get(k)?.deposit || 0;
+    }
+    return sum;
+  };
+
+  // The day's calorie ceiling when a redemption for it is affordable, else null.
+  const cheatCeiling = (t, tokens, bank, need = 1) =>
+    t.base?.calories && tokens >= need && bank >= MIN_BANK_KCAL
+      ? t.goals.calories + Math.min(bank, CHEAT_CAP * t.base.calories)
+      : null;
+
+  return { activityFrom, applies, usualForWeek, target, sessionsInWeek, bankAt, cheatCeiling, plans };
+}
+
+const cheatReason = (tokens, need, bank) =>
+  tokens < need ? NO_TOKENS : bank < MIN_BANK_KCAL ? NO_BANK : null;
+
 /* ---------- the replay ---------- */
 
-export function replay(entries, history, now) {
+// opts: { activityRows, activityFrom, fallbackUsual (number, beats fallbackActivity), fallbackActivity, cheatDays: [{ day }] }
+export function replay(entries, history, now, opts = {}) {
   const todayKey = localDayKey(now);
+  const tomorrowKey = addDays(todayKey, 1);
+  const model = activityModel(history, opts);
+  const cheatDays = new Set((opts.cheatDays || []).map(c => c?.day).filter(model.applies));
   const byDay = new Map();
   for (const e of entries) {
     const k = localDayKey(e.timestamp);
@@ -143,12 +221,28 @@ export function replay(entries, history, now) {
   // streakHigh: the streak if every still-open (unresolved) day turns out a
   // hit, so a meal awaiting its estimate isn't mistaken for a lost streak.
   let streak = 0, streakHigh = 0, best = 0, freezes = 0, proteinRun = 0, comebackDue = false;
+  // Tokens and bank: counted only on days the activity rules apply to.
+  let tokens = 0, tokensEarned = 0, hitCount = 0, lastSpend = null, week = null, weekHits = 0;
+  const earnToken = () => { tokensEarned++; tokens = Math.min(MAX_TOKENS, tokens + 1); };
   for (let key = firstKey; key && key < todayKey; key = addDays(key, 1)) {
-    const { verdict, proteinMet } = judgeDay(byDay.get(key) || [], goalsForDay(history, key), {
+    const monday = weekStart(key);
+    if (monday !== week) { week = monday; weekHits = 0; }
+    const dayEntries = byDay.get(key) || [];
+    const t = model.target(key);
+    const { verdict, totals, proteinMet } = judgeDay(dayEntries, t.goals, {
       resolveNow: todayKey > addDays(key, UNRESOLVED_DAYS),
     });
     let state = verdict;
-    if (verdict === 'hit') {
+    // A valid cheat day not eaten within the normal bands spends the token
+    // and the bank; within its ceiling (protein met) it keeps the streak.
+    // Still unresolved, it reserves both, so a later redemption can't lean
+    // on them and flip once this day resolves; a later hit only refunds.
+    const ceiling = cheatDays.has(key) ? model.cheatCeiling(t, tokens, model.bankAt(key, lastSpend)) : null;
+    const spend = ceiling !== null && (verdict === 'miss' || verdict === 'unresolved');
+    if (spend && verdict === 'miss' && dayEntries.length && totals.calories <= ceiling && atLeast90(totals.protein_g, t.goals.protein_g)) {
+      state = 'cheat';
+      badges.add('treat_day');
+    } else if (verdict === 'hit') {
       streak++;
       streakHigh++;
       best = Math.max(best, streak);
@@ -173,32 +267,97 @@ export function replay(entries, history, now) {
     proteinRun = (verdict === 'hit' || verdict === 'miss') && proteinMet === true ? proteinRun + 1 : 0;
     if (proteinRun >= 7) badges.add('protein_pro');
     days.set(key, state);
+
+    if (spend) { tokens--; lastSpend = key; }
+    if (model.applies(key) && state === 'hit') {
+      weekHits++;
+      if (++hitCount % HITS_PER_TOKEN === 0) earnToken();
+    }
+    // Sunday closes the week: a strong week earns a token.
+    if (addDays(key, 1) === addDays(monday, 7) && model.applies(monday)) {
+      const U = model.usualForWeek(monday);
+      if (U > 0 && model.sessionsInWeek(monday) >= U && weekHits >= STRONG_WEEK_HITS) earnToken();
+    }
   }
 
+  // Today and tomorrow: judged later, so they use the tokens held now.
   const todayEntries = byDay.get(todayKey) || [];
-  const todayGoals = goalsForDay(history, todayKey);
+  const todayTotals = dayTotals(todayEntries);
+  const tToday = model.target(todayKey);
+  const tTomorrow = model.target(tomorrowKey);
+  const bankToday = model.bankAt(todayKey, lastSpend);
+  const todayCeiling = cheatDays.has(todayKey) ? model.cheatCeiling(tToday, tokens, bankToday) : null;
+  // A valid cheat today spends the bank, so tomorrow starts from empty.
+  const bank = model.bankAt(tomorrowKey, lastSpend); // shown as-is
+  const bankTomorrow = todayCeiling !== null ? model.bankAt(tomorrowKey, todayKey) : bank;
+  const tomorrowCeiling = cheatDays.has(tomorrowKey)
+    ? model.cheatCeiling(tTomorrow, tokens, bankTomorrow, todayCeiling !== null ? 2 : 1) : null;
+  const cheatPlan = [];
+  if (cheatDays.has(todayKey)) cheatPlan.push({ day: todayKey, valid: todayCeiling !== null, ceiling: todayCeiling });
+  if (cheatDays.has(tomorrowKey)) cheatPlan.push({ day: tomorrowKey, valid: tomorrowCeiling !== null, ceiling: tomorrowCeiling });
+
+  let status = todayStatus(todayEntries, tToday.goals);
+  if (todayCeiling !== null && status === 'over' && todayTotals.calories <= todayCeiling) status = 'cheat';
+
+  // The ceilings a redemption would get now (null when not allowed).
+  const cheatOffer = {
+    today: model.cheatCeiling(tToday, tokens, bankToday),
+    tomorrow: model.cheatCeiling(tTomorrow, tokens, bankTomorrow, todayCeiling !== null ? 2 : 1),
+  };
+  // Workout id -> true for a usual session, false for an extra one, as judged.
+  const sessionUsual = new Map();
+  for (const [day, d] of model.plans) {
+    if (!model.applies(day)) continue;
+    for (const x of d.sessions) sessionUsual.set(x.id, x.usual);
+  }
+
+  const targets = new Map();
+  if (model.activityFrom) {
+    for (let k = model.activityFrom; k <= tomorrowKey; k = addDays(k, 1)) {
+      const { goals, delta, reason } = model.target(k);
+      targets.set(k, { goals, delta, reason });
+    }
+  }
+  const thisWeek = weekStart(todayKey);
+  const weekNow = model.applies(todayKey)
+    ? { sessions: model.sessionsInWeek(thisWeek), usual: model.usualForWeek(thisWeek), hits: week === thisWeek ? weekHits : 0 }
+    : { sessions: 0, usual: 0, hits: 0 };
+
   days.set(todayKey, 'today');
   const lv = levelForXp(xp);
   return {
     streak, streakHigh, best, freezes, days, firstKey,
-    today: { key: todayKey, status: todayStatus(todayEntries, todayGoals), totals: dayTotals(todayEntries), goals: todayGoals },
+    today: {
+      key: todayKey, status, totals: todayTotals, goals: tToday.goals,
+      adjust: model.applies(todayKey) ? { delta: tToday.delta, reason: tToday.reason } : null,
+      cheat: todayCeiling !== null ? { ceiling: todayCeiling } : null,
+    },
     xp, level: lv.level, levelInto: lv.into, levelNeeded: lv.needed,
     badges, mealsLogged: entries.length,
+    targets, tokens, tokensEarned, hitsTowardToken: hitCount % HITS_PER_TOKEN, bank,
+    week: weekNow, cheatPlan, cheatOffer, sessionUsual,
+    canCheat: {
+      today: cheatReason(tokens, 1, bankToday),
+      tomorrow: cheatReason(tokens, todayCeiling !== null ? 2 : 1, bankTomorrow),
+    },
   };
 }
 
 /* ---------- celebrations ---------- */
 
 // What to celebrate since `seen`, and the seen record to store afterwards.
-// Levels and badges never go down once celebrated.
+// Levels, badges and tokens earned never go down once celebrated.
 export function celebrationsDue(r, seen, now = Date.now()) {
   const derived = [...r.badges];
+  const earned = r.tokensEarned || 0;
   if (!seen) {
     return {
-      firstRun: true, streakGain: null, streakLost: false, levelUps: [], newBadges: [],
-      nextSeen: { streak: r.streak, level: r.level, badges: derived, at: now },
+      firstRun: true, streakGain: null, streakLost: false, levelUps: [], newBadges: [], newTokens: 0,
+      nextSeen: { streak: r.streak, level: r.level, badges: derived, tokens_earned: earned, at: now },
     };
   }
+  // A seen record from before tokens existed takes the current count.
+  const seenTokens = typeof seen.tokens_earned === 'number' ? seen.tokens_earned : earned;
   const levelUps = [];
   for (let l = seen.level + 1; l <= r.level; l++) levelUps.push(l);
   const newBadges = derived.filter(b => !seen.badges.includes(b));
@@ -213,10 +372,12 @@ export function celebrationsDue(r, seen, now = Date.now()) {
     streakNow: r.streak,
     levelUps,
     newBadges,
+    newTokens: Math.max(0, earned - seenTokens),
     nextSeen: {
       streak: held ? seen.streak : r.streak,
       level: Math.max(seen.level, r.level),
       badges: [...seen.badges, ...newBadges],
+      tokens_earned: Math.max(seenTokens, earned),
       at: now,
     },
   };

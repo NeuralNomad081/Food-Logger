@@ -84,7 +84,7 @@ function renderCalendar(days) {
       dateFromKey(key).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }),
       entries.length ? `${fmt(kcal)} kcal` : 'nothing logged',
       review ? `score ${review.score} of 10` : null,
-      { hit: 'goals hit', frozen: 'streak freeze used', miss: 'goals missed', unresolved: 'a meal needs fixing' }[state],
+      { hit: 'goals hit', frozen: 'streak freeze used', miss: 'goals missed', unresolved: 'a meal needs fixing', cheat: 'cheat day' }[state],
     ].filter(Boolean).join(', '));
     grid.appendChild(cell);
   }

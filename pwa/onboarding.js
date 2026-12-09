@@ -11,6 +11,7 @@ import { $, el, fmt, toast, segmented } from './ui.js';
 import { ACTIVITY, DIETS, calculateTargets } from './goals.js';
 import { icon } from './screens.js';
 import { countUp, confetti, reducedMotion } from './celebrate.js';
+import { USUAL_BY_ACTIVITY } from './activity.js';
 
 const log = createLogger('onboarding');
 
@@ -416,6 +417,7 @@ async function finish(wantPlan, btn) {
   try {
     const goals = {
       calories: t.calories, protein_g: t.protein_g, carbs_g: t.carbs_g, fat_g: t.fat_g, fiber_g: t.fiber_g,
+      usual_sessions: USUAL_BY_ACTIVITY[p.activity] ?? 0,
     };
     const meta = await FoodAPI.saveProfile(p, goals, await ctx.goalHistoryWith(goals),
       { onboarded_at: new Date().toISOString() });

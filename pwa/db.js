@@ -109,6 +109,31 @@ export const FoodAPI = {
     assertOk(error, 'saveGoalHistory:');
   },
 
+  // Cheat days spent: [{ day: 'YYYY-MM-DD', at: ms }].
+  async saveCheatDays(list) {
+    const { error } = await sb.auth.updateUser({ data: { cheat_days: list } });
+    assertOk(error, 'saveCheatDays:');
+  },
+
+  // The day activity-adjusted judging starts, 'YYYY-MM-DD', with the weekly
+  // usual-session count (U) older goals fall back to, in one write.
+  async saveActivityFrom(key, usual) {
+    const { error } = await sb.auth.updateUser({ data: { activity_from: key, activity_usual: usual } });
+    assertOk(error, 'saveActivityFrom:');
+  },
+
+  async saveActivityUsual(usual) {
+    const { error } = await sb.auth.updateUser({ data: { activity_usual: usual } });
+    assertOk(error, 'saveActivityUsual:');
+  },
+
+  // Fresh user_metadata from the server (not the cached session copy).
+  async getUserMetadata() {
+    const { data, error } = await sb.auth.getUser();
+    assertOk(error, 'getUserMetadata:');
+    return data?.user?.user_metadata || {};
+  },
+
   // What the game has already celebrated: { streak, level, badges[], at }.
   async saveGameSeen(seen) {
     const { error } = await sb.auth.updateUser({ data: { game_seen: seen } });
@@ -140,6 +165,20 @@ export const FoodAPI = {
   async saveTimeZone(tz) {
     const { error } = await sb.auth.updateUser({ data: { tz } });
     assertOk(error, 'saveTimeZone:');
+  },
+
+  /* ---------- activity ---------- */
+
+  // All of the user's activity_days rows (synced from Hevy), oldest first.
+  async listActivity() {
+    return log.time('listActivity', async () => {
+      const { data, error } = await sb
+        .from('activity_days')
+        .select('day, workouts, minutes, burn_kcal')
+        .order('day', { ascending: true });
+      assertOk(error, 'listActivity:');
+      return data;
+    });
   },
 
   /* ---------- entries ---------- */

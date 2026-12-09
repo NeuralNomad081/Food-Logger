@@ -153,7 +153,7 @@ Rules (from the spec; apply only to days ≥ `activityFrom`):
 - [ ] **Step 2:** Pass `{ activityRows, activityFrom, fallbackActivity: profile?.activity, cheatDays }` to `replay`.
 - [ ] **Step 3:** After `loadWorkouts` succeeds (it triggers the server sync), reload `listActivity()`; if the rows' `day:burn_kcal` signature changed, call `refresh()` (the 5-minute TTL stops a loop).
 - [ ] **Step 4:** Keep `usual_sessions` in goals: `sanitizeGoals` (`app.js:642`) passes through an integer 0–14 `usual_sessions`; the manual goals form copies `goals.usual_sessions` like `fiber_g`; `calc.js` `save()` sets `usual_sessions: USUAL_BY_ACTIVITY[p.activity] ?? 0`.
-- [ ] **Step 5:** `useCheatDay(day)` / `cancelCheatDay(day)` in `app.js`: update `cheatDays` (one entry per day, drop entries older than 30 days), save, `refresh()`, toast.
+- [ ] **Step 5:** `useCheatDay(day)` / `cancelCheatDay(day)` in `app.js`: update `cheatDays` (one entry per day; never prune by age, the replay re-judges every past cheat day from them), save, `refresh()`, toast.
 - [ ] **Step 6: Verify** `node --check` on changed files and `node --test tests/` pass.
 - [ ] **Step 7: Commit** `feat: load activity and cheat days into the replay`.
 

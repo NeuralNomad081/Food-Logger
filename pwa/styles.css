@@ -1738,3 +1738,51 @@ html.ob-open, html.ob-open body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .onboarding.leaving { animation: none; }
 }
+/* ---------- activity targets and cheat days ---------- */
+.adjust-line { text-align: center; font-size: var(--fs-sm); font-weight: 700; margin-top: 2px; }
+.adjust-line.up { color: var(--basil); }
+.adjust-line.down { color: var(--muted); }
+.adjust-line.cheat-line { color: var(--ink); }
+.st-cheat { background: color-mix(in srgb, var(--turmeric) 24%, transparent); color: var(--ink); }
+.gauge-card.cheat { background-image: linear-gradient(color-mix(in srgb, var(--turmeric) 12%, transparent), transparent 60%); }
+.wk-cheat { background: color-mix(in srgb, var(--turmeric) 22%, transparent); }
+.wk-cheat .wk-icon, .wk-today.wk-cheat .wk-icon { color: var(--flame-ink); }
+
+.session-tag {
+  font-size: var(--fs-xs); font-weight: 700; padding: 1px 8px; border-radius: 99px;
+  background: var(--wash); color: var(--muted); margin-right: auto; margin-left: 8px;
+}
+.session-tag.extra { background: color-mix(in srgb, var(--turmeric) 24%, transparent); color: var(--ink); }
+.session-tag.usual { background: var(--basil-soft); color: var(--basil); }
+
+.cheat-card { display: flex; flex-direction: column; gap: 8px; }
+.token-tiles { display: flex; gap: 10px; }
+.token-tile {
+  flex: 1; display: grid; place-items: center; height: 56px; border-radius: var(--r-md);
+  background: var(--wash); color: var(--muted); border: 1px dashed var(--line);
+}
+.token-tile .icon { width: 28px; height: 28px; opacity: .5; }
+.token-tile.held {
+  background: color-mix(in srgb, var(--turmeric) 24%, var(--surface)); color: var(--flame-ink);
+  border: 1px solid var(--turmeric);
+}
+.token-tile.held .icon { opacity: 1; }
+.cheat-line-sub { font-size: var(--fs-sm); }
+.cheat-planned {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--turmeric) 16%, var(--surface));
+}
+.cheat-planned.invalid { background: var(--wash); }
+.cheat-planned > .icon { width: 22px; height: 22px; color: var(--flame-ink); flex: none; }
+.cheat-planned > span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.cheat-planned small { font-size: var(--fs-xs); }
+.cheat-cancel { padding: 6px 14px; min-height: 36px; }
+.cheat-options { display: flex; flex-direction: column; gap: 8px; }
+.cheat-options .sheet-option:disabled { opacity: .55; cursor: default; }
+.cheat-options .sheet-option .icon { color: var(--flame-ink); }
+
+.cal-cell.st-cheat { background: color-mix(in srgb, var(--turmeric) 24%, var(--surface)); }
+.cal-cell.st-cheat::after { content: "\1F355"; position: absolute; top: 1px; right: 3px; font-size: 10px; line-height: 1; }
+.verdict.v-cheat { background: color-mix(in srgb, var(--turmeric) 24%, transparent); color: var(--ink); }
+.v-cheat .icon { color: var(--flame-ink); }
+.ov-token .ov-kicker { color: var(--flame-ink); }
