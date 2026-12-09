@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MATCH_THRESHOLD, pickMatch, resolveFood, lookupFoods } from '../pwa/api/_lookup.js';
+import { MATCH_THRESHOLD, pickMatch, resolveFood, lookupFoods, coversName } from '../pwa/api/_lookup.js';
 
 const riceRow = { id: 'fndds:1001', source: 'fndds', name: 'Rice, white, cooked', brand: null, calories: 130, protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3 };
 const item = { name: 'rice', quantity: '1 cup', grams: 150, usda_query: 'Rice, white, cooked', brand: null, product: null, calories: 250, protein_g: 5, carbs_g: 50, fat_g: 1 };
@@ -62,7 +62,7 @@ function stubRpc(bySource) {
       calls.push(args);
       const v = bySource[args.sources[0]];
       if (v instanceof Error) throw v;
-      return { data: v ? [v] : [], error: null };
+      return { data: Array.isArray(v) ? v : v ? [v] : [], error: null };
     },
   };
 }
@@ -78,7 +78,7 @@ test('lookupFoods uses a scanned product without searching', async () => {
 
 test('lookupFoods prefers an Indian recipe and skips the USDA search', async () => {
   const sb = stubRpc({ indb: { id: 'indb:ASC001', source: 'indb', name: 'Jeera rice', brand: null, calories: 152, protein_g: 3, carbs_g: 26, fat_g: 4, score: 0.7, name_score: 0.8 }, fndds: { ...riceRow, score: 0.9 } });
-  const [f] = await lookupFoods(sb, [item], [], log());
+  const [f] = await lookupFoods(sb, [{ ...item, name: 'Jeera rice' }], [], log());
   assert.equal(f.source, 'indb');
   assert.ok(!sb.calls.some(a => a.sources.includes('fndds')));
 });
@@ -120,5 +120,40 @@ test('lookupFoods rejects a match whose calories are far from the estimate', asy
 
 test('lookupFoods treats an empty result as no match', async () => {
   const [f] = await lookupFoods(stubRpc({}), [item], [], log());
+  assert.equal(f.source, 'ai');
+});
+
+test('coversName: every word of the food name must be in what the model said', () => {
+  assert.equal(coversName('bread', 'Bread upma'), false);
+  assert.equal(coversName('curd', 'Curd dip'), false);
+  assert.equal(coversName('masala dosa', 'Masala dosa'), true);
+  assert.equal(coversName('roti', 'Chapati/Roti'), true);
+  assert.equal(coversName('aloo paratha', 'Potato parantha/paratha (Aloo ka parantha/paratha)'), true);
+  assert.equal(coversName('eggs', 'Egg'), true);
+  assert.equal(coversName('chicken biryani', 'Biryani with chicken'), true);
+  assert.equal(coversName('dal', 'Dalia'), false);
+  assert.equal(coversName('chickpea curry', 'Chicken curry'), false);
+});
+
+const row = (id, name, calories) => ({ id, source: id.split(':')[0], name, brand: null, calories, protein_g: 5, carbs_g: 40, fat_g: 3, score: 1, name_score: 0.6 });
+
+test('lookupFoods skips a recipe that is more specific than the food', async () => {
+  const sb = stubRpc({ indb: row('indb:B1', 'Bread upma', 130), fndds: row('fndds:B2', 'Bread, white', 267) });
+  const bread = { name: 'bread', quantity: '2 slices', grams: 60, usda_query: 'Bread, white', brand: null, product: null, calories: 160, protein_g: 5, carbs_g: 30, fat_g: 2 };
+  const [f] = await lookupFoods(sb, [bread], [], log());
+  assert.equal(f.food_id, 'fndds:B2');
+});
+
+test('lookupFoods takes a later candidate when the top one is a different food', async () => {
+  const sb = stubRpc({ indb: [row('indb:C1', 'Curd dip', 80), row('indb:C2', 'Curd', 60)] });
+  const curd = { name: 'curd', quantity: '1 bowl', grams: 150, usda_query: 'Yogurt, plain', brand: null, product: null, calories: 100, protein_g: 5, carbs_g: 7, fat_g: 5 };
+  const [f] = await lookupFoods(sb, [curd], [], log());
+  assert.equal(f.food_id, 'indb:C2');
+});
+
+test('lookupFoods rejects a generic food whose head words the model never said', async () => {
+  const sb = stubRpc({ fndds: row('fndds:K1', 'Chicken curry', 107) });
+  const chole = { name: 'chole', quantity: '1 bowl', grams: 200, usda_query: 'Chickpea curry', brand: null, product: null, calories: 300, protein_g: 12, carbs_g: 40, fat_g: 10 };
+  const [f] = await lookupFoods(sb, [chole], [], log());
   assert.equal(f.source, 'ai');
 });

@@ -8,9 +8,8 @@
 import { clampGrams, scaleFood, NUTRIENT_KEYS } from '../nutrition.js';
 
 export const MATCH_THRESHOLD = 0.45;
-// Recipes must also resemble the food as a whole name: word similarity
-// alone scores "Egg" inside "Egg curry" at 1.0.
-export const RECIPE_MIN_NAME_SCORE = 0.55;
+// Candidates fetched per search; the first that passes every check wins.
+const CANDIDATES = 5;
 // A match whose kcal/100 g is this many times off the model's own estimate
 // is treated as the wrong food (raw vs cooked, dry vs prepared).
 export const MAX_KCAL_RATIO = 2.5;
@@ -32,6 +31,34 @@ export function isPlausible(item, match) {
   if (Math.max(implied, db) < 40) return true; // both near zero (water, tea)
   return Math.max(implied, db) / Math.max(Math.min(implied, db), 1) <= MAX_KCAL_RATIO;
 }
+
+// --- Name coverage -------------------------------------------------------
+// Trigram scores rate "bread" inside "Bread upma" at 1.0, so a match must
+// also not name anything the model didn't: every word of the food's name
+// (one of its spellings, e.g. "Potato paratha (Aloo ka paratha)") has to
+// appear in what the model said. Generic foods are checked on their head,
+// the part before the first comma ("Egg" of "Egg, whole, boiled").
+const STOPWORDS = new Set(['a', 'an', 'and', 'or', 'of', 'with', 'in', 'the', 'ka', 'ki', 'ke', 'nfs']);
+const tokens = s => String(s ?? '').toLowerCase().match(/[a-z]+(?:\/[a-z]+)*/g) ?? [];
+
+function sameWord(a, b) {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (long === `${short}s` || long === `${short}es`) return true; // egg/eggs
+  return short.length >= 4 && long.startsWith(short) && long.length - short.length <= 2; // rajma/rajmah
+}
+
+export function coversName(said, name) {
+  const words = tokens(said);
+  const text = String(name ?? '');
+  const spellings = [text.replace(/\([^)]*\)/g, ' '), ...[...text.matchAll(/\(([^)]*)\)/g)].map(m => m[1])];
+  return spellings.some(sp => {
+    const groups = tokens(sp).map(t => t.split('/')).filter(alts => !alts.every(w => STOPWORDS.has(w)));
+    return groups.length > 0 && groups.every(alts => alts.some(w => words.some(x => sameWord(w, x))));
+  });
+}
+
+const headOf = name => String(name ?? '').split(',')[0];
 
 function nutrients(src) {
   return Object.fromEntries(NUTRIENT_KEYS.map(k => [k, Number(src?.[k]) || 0]));
@@ -61,15 +88,15 @@ export function resolveFood(item, match) {
   };
 }
 
-async function topMatch(supabase, q, sources, name, log) {
-  if (!q) return null;
+async function search(supabase, q, sources, name, log) {
+  if (!q) return [];
   try {
-    const { data, error } = await supabase.rpc('search_foods', { q, n: 1, sources });
+    const { data, error } = await supabase.rpc('search_foods', { q, n: CANDIDATES, sources });
     if (error) throw new Error(error.message);
-    return data?.[0] ?? null;
+    return data ?? [];
   } catch (err) {
     log.warn('food lookup failed', { name, sources: sources.join(','), detail: err.message });
-    return null;
+    return [];
   }
 }
 
@@ -77,19 +104,20 @@ async function findMatch(supabase, item, products, log) {
   const product = Number.isInteger(item.product) ? products[item.product - 1] : null;
   if (product) return { ...product, score: 1 };
   const tiers = [
-    item.brand ? { q: `${item.brand} ${item.name}`, sources: ['off'] } : null,
-    { q: item.name, sources: ['indb'], minNameScore: RECIPE_MIN_NAME_SCORE },
-    { q: item.usda_query || item.name, sources: GENERIC_SOURCES },
+    item.brand ? { q: `${item.brand} ${item.name}`, sources: ['off'], named: () => true } : null,
+    { q: item.name, sources: ['indb'], named: m => coversName(item.name, m.name) },
+    { q: item.usda_query || item.name, sources: GENERIC_SOURCES,
+      named: m => coversName(`${item.name} ${item.usda_query ?? ''}`, headOf(m.name)) },
   ].filter(Boolean);
   for (const tier of tiers) {
-    const match = pickMatch([await topMatch(supabase, tier.q, tier.sources, item.name, log)]);
-    if (!match) continue;
-    if (tier.minNameScore && !((match.name_score ?? 0) >= tier.minNameScore)) continue;
-    if (!isPlausible(item, match)) {
-      log.info('match rejected', { name: item.name, match: match.id, reason: 'calories' });
-      continue;
+    for (const match of await search(supabase, tier.q, tier.sources, item.name, log)) {
+      if (!pickMatch([match]) || !tier.named(match)) continue;
+      if (!isPlausible(item, match)) {
+        log.info('match rejected', { name: item.name, match: match.id, reason: 'calories' });
+        continue;
+      }
+      return match;
     }
-    return match;
   }
   return null;
 }
