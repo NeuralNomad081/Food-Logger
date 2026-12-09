@@ -7,7 +7,7 @@ import { createLogger } from './logger.js';
 import { $, el, fmt, toast, segmented } from './ui.js';
 import { USUAL_BY_ACTIVITY } from './activity.js';
 import {
-  ACTIVITY, DIETS, calculateTargets, profileProblems,
+  ACTIVITY, MOVEMENT, DIETS, calculateTargets, profileProblems,
 } from './goals.js';
 
 const log = createLogger('calc');
@@ -45,9 +45,30 @@ function fillForm(p = {}) {
   seg.training.set(p.training || 'none');
   seg.goal.set(p.goal);
   seg.pace.set(p.pace || 'standard');
+  fillActivityOptions();
   f.activity.value = p.activity || '';
+  const workouts = ctx.hasActivity?.();
+  $('calc-workouts-wrap').hidden = !workouts;
+  $('calc-activity-hint').hidden = !workouts;
+  if (workouts) {
+    f.workouts.value = ctx.getGoals()?.usual_sessions ?? ctx.getActivityUsual?.()
+      ?? USUAL_BY_ACTIVITY[p.activity] ?? 0;
+  }
   f.diet.value = p.diet || '';
   for (const k of [...NUMBER_FIELDS, ...TEXT_FIELDS]) f[k].value = p[k] ?? '';
+}
+
+// With workout data the activity question is about everyday movement only.
+function fillActivityOptions() {
+  const f = form().elements;
+  const movement = Boolean(ctx.hasActivity?.());
+  f.activity.replaceChildren(
+    new Option('Choose…', ''),
+    ...Object.entries(ACTIVITY).map(([k, a]) => {
+      const m = movement ? MOVEMENT[k] : a;
+      return new Option(`${m.label} · ${m.hint}`, k);
+    }),
+  );
 }
 
 function macroCell(name, grams, kcalPerG, total) {
@@ -75,10 +96,12 @@ function renderResult() {
   }
   const t = calculateTargets(p);
   const change = t.weekly_change_kg;
+  const wasKcal = ctx.hasActivity?.() ? ctx.getGoals()?.calories : null;
   const deltaKcal = t.calories - t.tdee;
   box.append(
     el('h3', 'calc-result-title', 'Your daily targets'),
     el('div', 'calc-kcal', [el('span', 'day-kcal', fmt(t.calories)), el('span', 'day-of', 'kcal a day')]),
+    ...(wasKcal && wasKcal !== t.calories ? [el('p', 'muted', `was ${fmt(wasKcal)} kcal`)] : []),
     el('div', 'calc-macros', [
       macroCell('Protein', t.protein_g, 4, t.calories),
       macroCell('Carbs', t.carbs_g, 4, t.calories),
@@ -116,13 +139,21 @@ function closeCalc() {
   $('calc').hidden = true;
 }
 
+function usualSessions(p) {
+  if (ctx.hasActivity?.()) {
+    const n = parseInt(form().elements.workouts.value, 10);
+    if (Number.isFinite(n)) return Math.min(14, Math.max(0, n));
+  }
+  return USUAL_BY_ACTIVITY[p.activity] ?? 0;
+}
+
 async function save() {
   const p = readProfile();
   const t = calculateTargets(p);
   if (!t) return;
   const goals = {
     calories: t.calories, protein_g: t.protein_g, carbs_g: t.carbs_g, fat_g: t.fat_g, fiber_g: t.fiber_g,
-    usual_sessions: USUAL_BY_ACTIVITY[p.activity] ?? 0,
+    usual_sessions: usualSessions(p),
   };
   $('calc-save').disabled = true;
   try {
@@ -142,10 +173,7 @@ async function save() {
 export function initCalc(context) {
   ctx = context;
   const f = form();
-  f.elements.activity.append(
-    new Option('Choose…', ''),
-    ...Object.entries(ACTIVITY).map(([k, a]) => new Option(`${a.label} · ${a.hint}`, k)),
-  );
+  fillActivityOptions();
   f.elements.diet.append(
     new Option('Choose…', ''),
     ...Object.entries(DIETS).map(([k, label]) => new Option(label, k)),

@@ -206,6 +206,16 @@
     </div>
   </div>
 
+  <!-- One-time prompt: goal no longer counts workouts -->
+  <div id="flat-sheet" class="sheet-backdrop" hidden>
+    <div class="sheet" role="dialog" aria-labelledby="flat-title">
+      <h2 class="sheet-title" id="flat-title">Your goal no longer counts workouts</h2>
+      <p class="muted sheet-hint">Workouts now fill your cheat bank instead of raising your daily target. Pick your everyday movement to recalculate.</p>
+      <button type="button" class="sheet-option" id="flat-recalc">Recalculate</button>
+      <button type="button" class="sheet-option cancel" id="flat-later">Not now</button>
+    </div>
+  </div>
+
   <!-- Detail sheet: the full card behind a glance tile (training, cheat days) -->
   <div id="detail-sheet" class="sheet-backdrop" hidden>
     <div class="sheet detail-sheet" role="dialog" aria-label="Details">
@@ -253,6 +263,11 @@
 
       <label class="field-label" for="calc-activity">Activity</label>
       <select class="input" id="calc-activity" name="activity"></select>
+      <p class="muted sheet-hint" id="calc-activity-hint" hidden>Don't count workouts: they fill your cheat bank instead.</p>
+      <div id="calc-workouts-wrap" hidden>
+        <label class="field-label" for="calc-workouts">Workouts per week</label>
+        <input class="input" id="calc-workouts" name="workouts" type="number" inputmode="numeric" min="0" max="14" step="1">
+      </div>
 
       <div class="field-label" id="training-label">Exercise</div>
       <div class="segmented three" data-field="training" role="radiogroup" aria-labelledby="training-label">

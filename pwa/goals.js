@@ -35,6 +35,16 @@ export const ACTIVITY = {
   very_active: { factor: 1.9, label: 'Athlete', hint: 'Training twice a day, or a physical job plus training' },
 };
 
+// Everyday movement only: workouts fill the cheat bank instead (see activity.js).
+// Same keys as ACTIVITY; the factors stay there.
+export const MOVEMENT = {
+  sedentary: { label: 'Desk job, mostly sitting', hint: 'Little movement through the day' },
+  light: { label: 'On your feet some of the day', hint: 'Some walking or standing' },
+  moderate: { label: 'On your feet most of the day', hint: 'Mostly standing or walking' },
+  active: { label: 'Physical job', hint: 'Lifting, carrying, constant movement' },
+  very_active: { label: 'Heavy physical job', hint: 'Manual labour all day' },
+};
+
 export const GOAL_TYPES = {
   lose: 'Lose fat',
   maintain: 'Maintain weight',

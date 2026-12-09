@@ -122,6 +122,17 @@ export const FoodAPI = {
     assertOk(error, 'saveActivityFrom:');
   },
 
+  // The day flat targets start (workouts bank instead of adjusting the goal).
+  async saveFlatFrom(key) {
+    const { error } = await sb.auth.updateUser({ data: { flat_from: key } });
+    assertOk(error, 'saveFlatFrom:');
+  },
+
+  async markFlatPromptSeen() {
+    const { error } = await sb.auth.updateUser({ data: { flat_prompt_seen: true } });
+    assertOk(error, 'markFlatPromptSeen:');
+  },
+
   async saveActivityUsual(usual) {
     const { error } = await sb.auth.updateUser({ data: { activity_usual: usual } });
     assertOk(error, 'saveActivityUsual:');

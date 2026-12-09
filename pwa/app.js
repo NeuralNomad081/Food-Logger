@@ -82,6 +82,8 @@ let lastReplay = null;
 // (user_metadata.cheat_days: [{ day, at }]).
 let activityRows = [];
 let activityFrom = null;
+let flatFrom = null;
+let flatPromptSeen = false;
 let activityUsual = null; // U snapshot for goals saved without usual_sessions
 let cheatDays = [];
 // Hevy workouts for the Training card. enabled stays null until the server
@@ -397,7 +399,7 @@ function resetSignedOutUI() {
   closeOnboardingSilently();
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('detail-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('flat-sheet'), $('detail-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
   entriesCache = [];
   profile = null;
   currentTab = 'today';
@@ -405,6 +407,8 @@ function resetSignedOutUI() {
   gameSeenServer = null;
   activityRows = [];
   activityFrom = null;
+  flatFrom = null;
+  flatPromptSeen = false;
   activityUsual = null;
   cheatDays = [];
   lastReplay = null;
@@ -478,6 +482,27 @@ async function refresh() {
     if (usualForReplay === null) usualForReplay = activityUsual;
   }
 
+  // Flat targets (workouts bank instead of adjusting the goal) start the day
+  // workout data first shows up. Same rule as activityFrom: in memory only
+  // once the server has it.
+  if (activityRows.length && !flatFrom) {
+    try {
+      const meta = await FoodAPI.getUserMetadata();
+      flatPromptSeen = Boolean(meta.flat_prompt_seen);
+      const stored = validDayKey(meta.flat_from);
+      if (stored) {
+        flatFrom = stored;
+      } else {
+        const key = localDayKey();
+        await FoodAPI.saveFlatFrom(key);
+        flatFrom = key;
+        log.info('flat_from set:', key);
+      }
+    } catch (err) {
+      log.warn('could not save flat_from:', err.message);
+    }
+  }
+
   // Users who set goals before the game: count them from their first meal.
   if (!goalHistory.length) {
     const migrated = migrateGoalHistory({ goals }, entries, Date.now());
@@ -490,7 +515,7 @@ async function refresh() {
 
   const prevStatus = lastReplay?.today.status;
   lastReplay = replay(entries, goalHistory, Date.now(), {
-    activityRows, activityFrom, fallbackUsual: usualForReplay ?? undefined, cheatDays,
+    activityRows, activityFrom, fallbackUsual: usualForReplay ?? undefined, cheatDays, flatFrom,
   });
   log.debug('replay', { streak: lastReplay.streak, freezes: lastReplay.freezes, xp: lastReplay.xp, level: lastReplay.level, today: lastReplay.today.status });
   renderHeader(prevStatus);
@@ -501,7 +526,26 @@ async function refresh() {
   renderTab();
   checkCelebrations();
   loadWorkouts();
+  maybeShowFlatPrompt();
 }
+
+/* ---------- flat-target prompt (once) ---------- */
+
+function closeFlatSheet() { $('flat-sheet').hidden = true; }
+
+function maybeShowFlatPrompt() {
+  if (!flatFrom || flatPromptSeen) return;
+  if (!profile?.activity || profile.activity === 'sedentary') return;
+  flatPromptSeen = true; // once per session even if marking it seen fails
+  $('flat-sheet').hidden = false;
+}
+async function dismissFlatPrompt() {
+  closeFlatSheet();
+  try { await FoodAPI.markFlatPromptSeen(); } catch (err) { log.warn('could not mark prompt seen:', err.message); }
+}
+$('flat-recalc').addEventListener('click', async () => { await dismissFlatPrompt(); openCalc(); });
+$('flat-later').addEventListener('click', dismissFlatPrompt);
+$('flat-sheet').addEventListener('click', e => { if (e.target === $('flat-sheet')) dismissFlatPrompt(); });
 
 // Put the Training tile into the drawn Today screen without redrawing it
 // (a full redraw would replay the gauge animation).
@@ -918,6 +962,7 @@ els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 // Ordered by z-index, highest first.
 const ESC_CLOSERS = [
   ['lightbox', () => { els.lightbox.hidden = true; }],
+  ['flat-sheet', dismissFlatPrompt],
   ['cheat-sheet', closeCheatSheet],
   ['detail-sheet', closeDetail],
   ['goals-sheet', () => $('goals-cancel').click()],
@@ -1522,6 +1567,8 @@ function applyMetadata(meta) {
   if (Array.isArray(meta?.goal_history) && meta.goal_history.length) goalHistory = meta.goal_history;
   gameSeenServer = meta?.game_seen || null;
   activityFrom = validDayKey(meta?.activity_from);
+  flatFrom = validDayKey(meta?.flat_from);
+  flatPromptSeen = Boolean(meta?.flat_prompt_seen);
   activityUsual = validUsual(meta?.activity_usual);
   cheatDays = Array.isArray(meta?.cheat_days)
     ? meta.cheat_days.filter(c => c && typeof c.day === 'string' && Number.isFinite(Number(c.at)))
@@ -1556,6 +1603,8 @@ async function afterSignIn() {
 initCalc({
   getProfile: () => profile,
   getGoals: () => goals,
+  hasActivity: () => activityRows.length > 0,
+  getActivityUsual: () => activityUsual,
   goalHistoryWith,
   onSaved(meta) {
     applyMetadata(meta);
