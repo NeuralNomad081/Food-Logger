@@ -630,6 +630,27 @@ button { cursor: pointer; }
 .barcode-chips { display: contents; }
 .barcode-input { flex: 1 1 100%; }
 .ai-hint { display: block; margin-bottom: 6px; color: var(--ink); }
+.ai-food-change { min-height: 32px; padding: 0 6px; margin-left: 4px; color: var(--basil); font-weight: 600; }
+.swap-panel {
+  padding: 8px 0 12px;
+  display: grid;
+  gap: 6px;
+}
+.swap-results { display: grid; gap: 4px; color: var(--muted); }
+.swap-result {
+  display: grid;
+  gap: 2px;
+  min-height: 44px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.swap-result:active { background: var(--wash); }
+.swap-result .q { font-size: var(--fs-xs); color: var(--muted); }
 .ai-credits {
   margin-top: 10px;
   font-size: var(--fs-xs);

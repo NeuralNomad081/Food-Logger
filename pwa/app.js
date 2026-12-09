@@ -582,6 +582,7 @@ async function openEditor(mode, entry, blobs) {
   setMeal(draft.meal);
   renderSelectedTags();
   draft.barcodes ??= [];
+  draft.swapIndex = null;
   els.barcodeInput.value = '';
   els.barcodeInput.hidden = true;
   renderBarcodes();
@@ -684,7 +685,69 @@ function foodRow(f, index) {
     });
     row.append(el('label', 'ai-food-grams', [input, el('span', 'q', 'g')]));
   }
-  return row;
+  const change = el('button', 'text-btn ai-food-change', draft.swapIndex === index ? 'Close' : 'Change');
+  change.type = 'button';
+  change.setAttribute('aria-label', `Change the match for ${f.name}`);
+  change.addEventListener('click', () => {
+    draft.swapIndex = draft.swapIndex === index ? null : index;
+    renderAiBox();
+  });
+  row.querySelector('.ai-food-name').append(change);
+  if (draft.swapIndex !== index) return row;
+  const frag = document.createDocumentFragment();
+  frag.append(row, swapPanel(f, index));
+  return frag;
+}
+
+// Inline search to replace a food's database match.
+function swapPanel(food, index) {
+  const input = Object.assign(document.createElement('input'), {
+    type: 'search', className: 'input swap-input', value: food.matched_name ?? food.name,
+    placeholder: 'Search foods', autocomplete: 'off', enterKeyHint: 'search',
+  });
+  input.setAttribute('aria-label', `Search foods to replace ${food.name}`);
+  const results = el('div', 'swap-results');
+  const panel = el('div', 'swap-panel', [input, results]);
+  let timer = null;
+  let seq = 0;
+  const search = async () => {
+    const mine = ++seq;
+    results.textContent = 'Searching…';
+    let rows;
+    try {
+      rows = await FoodAPI.searchFoods(input.value, 8);
+    } catch (err) {
+      log.error('food search failed:', err.message);
+      if (mine === seq) results.textContent = '';
+      toast('Search failed, try again');
+      return;
+    }
+    if (mine !== seq || !draft) return;
+    results.innerHTML = '';
+    if (!rows.length) { results.textContent = 'No matches'; return; }
+    for (const r of rows) {
+      const name = r.brand ? `${r.brand} ${r.name}` : r.name;
+      const pick = el('button', 'swap-result', [
+        el('span', null, name),
+        el('span', 'q', `${SOURCE_LABELS[r.source] || r.source} · ${fmt(r.calories)} kcal/100 g`),
+      ]);
+      pick.type = 'button';
+      pick.addEventListener('click', () => {
+        const per100 = Object.fromEntries(['calories', 'protein_g', 'carbs_g', 'fat_g'].map(k => [k, Number(r[k]) || 0]));
+        draft.analysis.foods[index] = scaleFood(
+          { ...food, per100, source: r.source, food_id: r.id, matched_name: name },
+          food.grams ?? r.serving_g ?? 100,
+        );
+        draft.swapIndex = null;
+        recomputeDraftAnalysis();
+      });
+      results.append(pick);
+    }
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); search(); } });
+  setTimeout(search, 0);
+  return panel;
 }
 
 // After the user edits foods: new totals, mark for saving, redraw.

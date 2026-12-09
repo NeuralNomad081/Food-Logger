@@ -249,6 +249,14 @@ export const FoodAPI = {
     });
   },
 
+  // Nutrition database search (public.search_foods) for swapping a match.
+  async searchFoods(q, n = 8) {
+    if (!q?.trim()) return [];
+    const { data, error } = await sb.rpc('search_foods', { q: q.trim(), n });
+    assertOk(error, 'searchFoods:');
+    return data || [];
+  },
+
   // Save an analysis the user corrected (grams or matched foods).
   async saveAnalysis(entryId, analysis) {
     const { error } = await sb.from('entries').update({ analysis }).eq('id', entryId);
