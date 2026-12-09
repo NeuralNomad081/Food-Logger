@@ -48,3 +48,8 @@ test('prompt carries the slot, size, count and avoid names', () => {
   assert.match(p, /don't repeat: Dal chawal; Paneer wrap/);
   assert.doesNotMatch(suggestPrompt({ ...value, avoid: [] }), /don't repeat/);
 });
+
+test('rejects a calorie budget above 5000', () => {
+  assert.equal(parseSuggest(ok({ budget: { calories: 5000 } })).ok, true);
+  assert.equal(parseSuggest(ok({ budget: { calories: 5001 } })).ok, false);
+});

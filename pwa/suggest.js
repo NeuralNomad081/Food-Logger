@@ -9,6 +9,7 @@ import { NUTRIENT_KEYS } from './nutrition.js';
 export const SUGGEST_MAX_COUNT = 4;
 export const SUGGEST_MAX_AVOID = 12;
 export const SUGGEST_AVOID_LEN = 80;
+export const SUGGEST_MAX_CALORIES = 5000;
 
 // Validate a suggest request body. -> { ok: true, value: { slot, budget, avoid, count } }
 // or { ok: false, error }. `count` is rounded and clamped to 1-4 (3 when absent).
@@ -24,6 +25,7 @@ export function parseSuggest(body) {
     budget[k] = n;
   }
   if (!(budget.calories > 0)) return { ok: false, error: 'budget.calories must be above 0' };
+  if (budget.calories > SUGGEST_MAX_CALORIES) return { ok: false, error: `budget.calories must be ${SUGGEST_MAX_CALORIES} or less` };
 
   const rawAvoid = body?.avoid ?? [];
   if (!Array.isArray(rawAvoid) || rawAvoid.length > SUGGEST_MAX_AVOID

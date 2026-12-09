@@ -150,3 +150,24 @@ test('burnArcPct: burn against the goal, capped, 0 without burn or goal', () => 
   assert.equal(burnArcPct(300, 0), 0);
   assert.equal(burnArcPct(undefined, 2000), 0);
 });
+
+test('learned split with breakfast 0: open breakfast still gets a budget', () => {
+  const shares = { breakfast: 0, lunch: 0.5, snack: 0.1, dinner: 0.4 };
+  const b = slotBudgets({ goals: G, entries: [], skipped: [], shares });
+  assert.ok(b.breakfast.budget.calories > 0);
+  const total = ['breakfast', 'lunch', 'dinner', 'snack'].reduce((a, s) => a + b[s].budget.calories, 0);
+  assert.ok(Math.abs(total - 2000) < 1e-6);
+  const row = todaySlots({ goals: G, entries: [], skipped: [], shares }).find(r => r.showSuggest);
+  assert.equal(row.slot, 'breakfast');
+  assert.ok(row.budget.calories > 0);
+});
+test('plan day without dinner: dinner gets exactly what is left', () => {
+  const planDay = { label: 'Mon', meals: [
+    { slot: 'breakfast', name: 'b', items: [{ name: 'x', calories: 500, protein_g: 20, carbs_g: 0, fat_g: 0 }] },
+    { slot: 'lunch', name: 'l', items: [{ name: 'y', calories: 700, protein_g: 30, carbs_g: 0, fat_g: 0 }] },
+  ] };
+  const { shares } = pickShares({ planDay });
+  const entries = [e('breakfast', 450, 20), e('lunch', 800, 30)];
+  const b = slotBudgets({ goals: G, entries, skipped: [], shares });
+  assert.ok(Math.abs(b.dinner.budget.calories - 750) < 1e-6);
+});

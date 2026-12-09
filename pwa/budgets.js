@@ -43,8 +43,8 @@ export function pickShares({ planDay, learned } = {}) {
 // with any entry, even a pending one; `eaten` sums only analysis.status ===
 // 'done'. Budgets are unrounded numbers. Only macros set (> 0) in `goals` get
 // a budget; the rest are 0, so every Totals object has all four keys.
-// If the open slots' shares sum to 0 (e.g. the plan has none of them), they
-// get 0 rather than dividing by zero.
+// An open main meal with share 0 uses its DEFAULT_SPLIT share, so it still
+// gets a budget while the day has calories left. Snack with share 0 gets 0.
 export function slotBudgets({ goals, entries = [], skipped = [], shares = DEFAULT_SPLIT }) {
   const goalOf = Object.fromEntries(NUTRIENT_KEYS.map(k => {
     const v = Number(goals?.[k]);
@@ -63,13 +63,20 @@ export function slotBudgets({ goals, entries = [], skipped = [], shares = DEFAUL
   const mainOpen = MAIN_SLOTS.some(s => s !== 'dinner' && out[s].state === 'open');
   const isOpen = slot => out[slot].state === 'open' && (slot !== 'snack' || mainOpen);
   const openSlots = SLOTS.filter(isOpen);
-  const openShare = openSlots.reduce((a, s) => a + (Number(shares[s]) || 0), 0);
+  // An open main meal whose share is 0 (a learned split that never has
+  // breakfast, a plan without dinner) falls back to its default share so it
+  // still gets a real budget.
+  const openShareOf = slot => {
+    const own = Number(shares[slot]) || 0;
+    return own > 0 || !MAIN_SLOTS.includes(slot) ? own : DEFAULT_SPLIT[slot];
+  };
+  const openShare = openSlots.reduce((a, s) => a + openShareOf(s), 0);
   for (const slot of SLOTS) {
     const share = Number(shares[slot]) || 0;
     for (const k of NUTRIENT_KEYS) {
       let b = 0;
       if (out[slot].state === 'logged') b = share * goalOf[k];
-      else if (isOpen(slot) && openShare > 0) b = Math.max(0, goalOf[k] - eatenAll[k]) * share / openShare;
+      else if (isOpen(slot) && openShare > 0) b = Math.max(0, goalOf[k] - eatenAll[k]) * openShareOf(slot) / openShare;
       out[slot].budget[k] = b;
     }
   }

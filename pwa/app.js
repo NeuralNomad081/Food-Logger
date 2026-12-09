@@ -852,7 +852,7 @@ function suggestFor(slot) {
     return;
   }
   const label = MEAL_LABEL[slot].toLowerCase();
-  const state = { slot, budget, seq: 0, shown: [], count: 0, box: null };
+  const state = { slot, budget, seq: 0, shown: [], history: [], count: 0, box: null };
   suggestState = state;
   $('suggest-title').textContent = `What should I eat for ${label}?`;
   $('suggest-budget').textContent = suggestBudgetLine(budget, label);
@@ -860,6 +860,7 @@ function suggestFor(slot) {
 
   const todayKeys = new Set(entriesCache.filter(e => localDayKey(e.timestamp) === todayKey()).map(mealKey));
   const history = historyOptions(entriesCache, slot, budget, Date.now(), { exclude: todayKeys });
+  state.history = history.map(h => (h.entry.analysis?.foods || []).map(f => f?.name).filter(Boolean).join(', ')).filter(Boolean);
   const historyBox = el('div', 'suggest-group');
   const ideasBox = el('div', 'suggest-group');
   const drawHistory = (urls = new Map()) => {
@@ -891,7 +892,7 @@ async function loadIdeas(state) {
   $('suggest-more').hidden = true;
   box.replaceChildren(el('div', 'suggest-head', 'New ideas'), ...suggestSkeletons(count));
   try {
-    const { ideas } = await FoodAPI.suggestMeals({ slot, budget: state.budget, avoid: state.shown.slice(-12), count });
+    const { ideas } = await FoodAPI.suggestMeals({ slot, budget: state.budget, avoid: [...state.history, ...state.shown].map(n => String(n).slice(0, 80)).slice(-12), count });
     if (suggestState !== state || state.seq !== seq) return;
     state.shown.push(...ideas.map(m => m.name));
     box.replaceChildren(el('div', 'suggest-head', 'New ideas'), ...ideas.map(meal => {
@@ -1379,7 +1380,7 @@ function renderAiBox() {
       .replace('Open to estimate.', 'Estimate it below.');
     return;
   }
-  if (draft.barcodesChanged) {
+  if (draft.barcodesChanged && hasImage(draft)) {
     els.aiSummary.append(el('span', 'ai-hint', 'Barcodes changed. The estimate updates when you save. '));
   }
   els.aiSummary.append(

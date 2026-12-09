@@ -67,3 +67,24 @@ test('fits a single-meal idea to a slot budget', () => {
   assert.equal(Math.round(dayTotalsOf(b.day).calories), 500); // clamped at 1.25
   assert.equal(b.needsRetry, true);
 });
+
+test('offLabel: small calorie miss with protein met uses the calorie wording', () => {
+  assert.equal(offLabel({ calories: -1, protein_g: 0 }), 'This day is 1 % under target');
+  assert.equal(offLabel({ calories: -1, protein_g: -8 }), 'This day is 8 % under protein target');
+});
+test('stripOff drops model-invented off; normalizeDays still round-trips it', async () => {
+  const { stripOff } = await import('../pwa/plans.js');
+  const d = { label: 'A', meals: [{ slot: 'lunch', name: 'L', items: [item(500, 30)] }], off: { calories: 9, protein_g: 0 } };
+  assert.equal(normalizeDays([d])[0].off.calories, 9);
+  assert.equal('off' in stripOff(normalizeDays([d]))[0], false);
+});
+test('betterFit keeps the fit nearer the calorie target', async () => {
+  const { betterFit } = await import('../pwa/plans.js');
+  const a = { day: 'a', off: { calories: -8, protein_g: 0 } };
+  const b = { day: 'b', off: { calories: 3, protein_g: 0 } };
+  const c = { day: 'c' };
+  assert.equal(betterFit(a, b), b);
+  assert.equal(betterFit(b, a), b);
+  assert.equal(betterFit(a, c), c);
+  assert.equal(betterFit(c, a), c);
+});

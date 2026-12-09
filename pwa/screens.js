@@ -469,7 +469,7 @@ export function renderToday(root, {
     ]));
   } else {
     const kcalGoal = r.today.cheat ? r.today.cheat.ceiling : g.calories;
-    const sub = `${fmt(t.calories)} eaten of ${fmt(kcalGoal)} kcal${burn > 0 ? ` · ${fmt(burn)} burned → bank` : ''}`;
+    const sub = `${fmt(t.calories)} eaten of ${fmt(kcalGoal)} kcal${burn > 0 ? ` · ${fmt(burn)} burned${r.today.adjust == null ? ' → bank' : ''}` : ''}`;
     nodes.push(el('section', `card gauge-card${r.today.cheat ? ' cheat' : ''}`, [
       el('div', 'gauge-head', [el('h3', 'card-title', 'Calories'), statusChip(r.today.status, Boolean(r.today.cheat))]),
       gauge(t.calories, kcalGoal, burn, g.calories),

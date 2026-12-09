@@ -13,7 +13,7 @@
  * shows the plan and saves it to meal_plans (RLS) when the user keeps it.
  */
 import { describeProfile } from '../goals.js';
-import { normalizeDays, fitDayToTarget, dayTotalsOf, retryPrompt, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
+import { normalizeDays, stripOff, betterFit, fitDayToTarget, dayTotalsOf, retryPrompt, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
 import { parseSuggest, suggestPrompt } from '../suggest.js';
 import { newRid, makeLogger, missingEnv, serviceClient, verifyUser, groqJSON } from './_shared.js';
 
@@ -122,7 +122,7 @@ export default async function handler(req, res) {
       // One-meal days fitted to the slot budget. A miss is kept (with `off`):
       // a second call would cost more latency than it is worth here.
       const target = { calories: suggest.budget.calories, protein_g: suggest.budget.protein_g || undefined };
-      const ideas = normalizeDays(data.days).flatMap(d => d.meals).slice(0, suggest.count).map(m => {
+      const ideas = stripOff(normalizeDays(data.days)).flatMap(d => d.meals).slice(0, suggest.count).map(m => {
         const fit = fitDayToTarget({ label: 'idea', meals: [{ ...m, slot: suggest.slot }] }, target);
         return fit.off ? { ...fit.day.meals[0], off: fit.off } : fit.day.meals[0];
       });
@@ -130,7 +130,7 @@ export default async function handler(req, res) {
       if (!ideas.length) return fail(502, 'The AI returned no ideas, try again');
       return res.status(200).json({ ideas });
     }
-    let days = normalizeDays(data.days);
+    let days = stripOff(normalizeDays(data.days));
     if (!days.length) return fail(502, 'The AI returned an empty plan, try again');
     if (action === 'generate' && meta.goals?.calories) {
       const target = { calories: meta.goals.calories, protein_g: meta.goals.protein_g };
@@ -145,11 +145,11 @@ export default async function handler(req, res) {
               [...contextLines, 'These days missed the targets. Rewrite only them, same labels:']),
             maxTokens: 1800 * missed.length + 500, temperature: 0.4, log,
           });
-          const redone = normalizeDays(again.data.days);
+          const redone = stripOff(normalizeDays(again.data.days));
           for (const i of missed) {
             const r = redone.find(d => d.label === days[i].label);
             if (!r) continue;
-            fits[i] = fitDayToTarget(r, target);
+            fits[i] = betterFit(fits[i], fitDayToTarget(r, target));
             retried++;
           }
         } catch (err) {

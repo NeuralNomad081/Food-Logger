@@ -99,10 +99,23 @@ export function fitDayToTarget(day, target) {
   return { day: fitted, scale: s, needsRetry, off };
 }
 
+// AI output never carries a trustworthy `off` (only fitting sets it): drop any
+// the model invented. normalizeDays keeps `off` so saved plans round-trip.
+export function stripOff(days) {
+  return (days || []).map(({ off, ...d }) => d);
+}
+
+// Of two fits of the same day, the one nearer the calorie target (a day with
+// no `off` counts as 0). A tie keeps the first.
+export function betterFit(first, second) {
+  const miss = f => Math.abs(f?.off?.calories || 0);
+  return miss(second) < miss(first) ? second : first;
+}
+
 // Text for the amber line under a day that missed the target after fitting.
 export function offLabel(off) {
   const protein = off.protein_g < 0 ? Math.abs(off.protein_g) : 0;
-  if (Math.abs(off.calories) <= FIT_TOLERANCE * 100) return `This day is ${protein} % under protein target`;
+  if (off.protein_g < 0 && Math.abs(off.calories) <= FIT_TOLERANCE * 100) return `This day is ${protein} % under protein target`;
   return `This day is ${Math.abs(off.calories)} % ${off.calories < 0 ? 'under' : 'over'} target`
     + (protein ? `, protein ${off.protein_g} %` : '');
 }
