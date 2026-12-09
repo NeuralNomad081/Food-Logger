@@ -43,3 +43,25 @@ export function sumFoods(foods) {
   for (const k of NUTRIENT_KEYS) total[k] = round1(total[k]);
   return total;
 }
+
+// Each food's share of a meal's calories, for the breakdown chart: largest
+// first, at most `max` slices (the tail folded into "Other"), whole
+// percentages that sum to exactly 100 (largest-remainder rounding).
+export function foodShares(foods, max = 6) {
+  let list = (foods || [])
+    .map(f => ({ name: String(f?.name ?? ''), calories: Number(f?.calories) }))
+    .filter(f => Number.isFinite(f.calories) && f.calories > 0)
+    .sort((a, b) => b.calories - a.calories);
+  if (list.length > max) {
+    const rest = list.slice(max - 1).reduce((s, f) => s + f.calories, 0);
+    list = [...list.slice(0, max - 1), { name: 'Other', calories: rest }];
+  }
+  const total = list.reduce((s, f) => s + f.calories, 0);
+  if (!total) return [];
+  const raw = list.map(f => (f.calories / total) * 100);
+  const pcts = raw.map(Math.floor);
+  let left = 100 - pcts.reduce((s, p) => s + p, 0);
+  const order = raw.map((r, i) => [r - Math.floor(r), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (const [, i] of order) { if (left <= 0) break; pcts[i]++; left--; }
+  return list.map((f, i) => ({ ...f, pct: pcts[i] }));
+}

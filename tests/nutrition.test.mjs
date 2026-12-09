@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampGrams, scaleFood, sumFoods, NUTRIENT_KEYS } from '../pwa/nutrition.js';
+import { clampGrams, scaleFood, sumFoods, foodShares, NUTRIENT_KEYS } from '../pwa/nutrition.js';
 
 test('NUTRIENT_KEYS lists the four macro keys', () => {
   assert.deepEqual(NUTRIENT_KEYS, ['calories', 'protein_g', 'carbs_g', 'fat_g']);
@@ -49,4 +49,24 @@ test('sumFoods totals each key, rounding to 0.1', () => {
   );
   assert.deepEqual(sumFoods([]), { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0 });
   assert.equal(sumFoods([{ calories: undefined, protein_g: 1 }]).calories, 0);
+});
+
+test('foodShares gives whole percentages of meal calories, largest first', () => {
+  const s = foodShares([{ name: 'Rice', calories: 100 }, { name: 'Dal', calories: 300 }, { name: 'Salad', calories: 100 }]);
+  assert.deepEqual(s.map(x => x.name), ['Dal', 'Rice', 'Salad']);
+  assert.deepEqual(s.map(x => x.pct), [60, 20, 20]);
+});
+
+test('foodShares folds the tail into Other and always sums to 100', () => {
+  const eight = Array.from({ length: 8 }, (_, i) => ({ name: `F${i}`, calories: 100 + i }));
+  const s = foodShares(eight);
+  assert.equal(s.length, 6);
+  assert.equal(s.at(-1).name, 'Other');
+  assert.equal(s.reduce((a, x) => a + x.pct, 0), 100);
+  assert.deepEqual(foodShares([{ name: 'a', calories: 1 }, { name: 'b', calories: 1 }, { name: 'c', calories: 1 }]).map(x => x.pct), [34, 33, 33]);
+});
+
+test('foodShares skips foods without calories and returns [] for an empty meal', () => {
+  assert.deepEqual(foodShares([{ name: 'Water', calories: 0 }, { name: 'x', calories: 'n/a' }]), []);
+  assert.equal(foodShares([{ name: 'Tea', calories: 0 }, { name: 'Toast', calories: 80 }]).length, 1);
 });
