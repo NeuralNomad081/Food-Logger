@@ -86,7 +86,7 @@ export function macroBars(totals, goals) {
 
 const STATE_LABEL = {
   hit: 'goals hit', frozen: 'streak freeze used', miss: 'goals missed', unresolved: 'a meal needs fixing',
-  paused: 'no calorie goal', before: 'before goals', today: 'today',
+  paused: 'no calorie goal', before: 'before goals', today: 'today', cheat: 'cheat day',
 };
 
 // The last 7 days ending today, each showing its streak state.
@@ -100,6 +100,8 @@ export function weekStrip(r) {
     let mark;
     if (state === 'hit') mark = icon('i-flame', 'icon wk-icon');
     else if (state === 'frozen') mark = icon('i-ice', 'icon wk-icon');
+    else if (state === 'cheat') mark = icon('b-treat', 'icon wk-icon');
+    else if (state === 'today' && r.today.status === 'cheat') mark = icon('b-treat', 'icon wk-icon');
     else if (state === 'today' && r.today.status === 'on_track') mark = icon('i-flame', 'icon wk-icon');
     else mark = el('span', 'wk-dot');
     const cell = el('li', `wk wk-${state}${state === 'today' ? ` wk-${r.today.status}` : ''}`, [
@@ -118,6 +120,7 @@ const STATUS = {
   over: ['Over goal', 'i-flame'],
   under: ['Under goal', 'i-target'],
   needs_fix: ['Fix a meal', 'i-pencil'],
+  cheat: ['Cheat day', 'b-treat'],
 };
 
 export function statusChip(status) {
@@ -147,6 +150,7 @@ function streakCard(r) {
   let line;
   if (s === 'on_track') line = `You're on track. Keep it up and you'll wake up to a ${r.streak + 1}-day streak.`;
   else if (s === 'over') line = r.freezes ? 'Over today. A streak freeze will cover it.' : 'Over today. Tomorrow is a fresh start.';
+  else if (s === 'cheat') line = "Cheat day. Enjoy it, your streak is safe as long as protein is met.";
   else if (s === 'needs_fix') line = 'A meal still needs an estimate before today can count.';
   else line = `Hit your goals today to make it ${r.streak + 1}.`;
   return el('section', `card streak-card${r.streak ? '' : ' cold'}`, [
@@ -160,7 +164,8 @@ function streakCard(r) {
 }
 
 // Hevy workouts from the last week (only for the account Hevy is wired to).
-export function trainingCard(workouts, todayKey) {
+// sessionPlan: Map<workoutId, boolean> (true = a usual session, false = extra).
+export function trainingCard(workouts, todayKey, sessionPlan = null) {
   const head = el('div', 'gauge-head', [
     el('h3', 'card-title', 'Training'),
     el('span', 'muted', workouts.length ? `${workouts.length} this week` : 'via Hevy'),
@@ -175,12 +180,16 @@ export function trainingCard(workouts, todayKey) {
     const when = isToday ? 'Today' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
     const stats = [
       w.duration_min ? `${w.duration_min} min` : null,
+      w.burn_kcal ? `~${fmt(w.burn_kcal)} kcal` : null,
       `${w.sets} sets`,
       w.volume_kg ? `${fmt(w.volume_kg)} kg` : null,
     ].filter(Boolean).join(' · ');
     const row = el('li', `workout${isToday ? ' today' : ''}`, [
       el('div', 'workout-head', [
         el('span', 'workout-title', w.title),
+        sessionPlan?.has(w.id)
+          ? el('span', `session-tag ${sessionPlan.get(w.id) ? 'usual' : 'extra'}`, sessionPlan.get(w.id) ? 'usual' : 'extra')
+          : null,
         el('span', 'workout-when muted', when),
       ]),
       el('p', 'workout-stats muted', stats),
@@ -196,7 +205,17 @@ export function trainingCard(workouts, todayKey) {
   return el('section', 'card training-card', [head, list]);
 }
 
-export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal, workouts }) {
+// "Training day +200 kcal" under the gauge; null when nothing shifted.
+export function adjustLine(adjust) {
+  if (!adjust || !adjust.delta) return null;
+  const n = fmt(Math.abs(adjust.delta));
+  const text = adjust.reason === 'extra' ? `Extra session +${n} kcal`
+    : adjust.reason === 'training' ? `Training day +${n} kcal`
+    : adjust.delta < 0 ? `Rest day \u2212${n} kcal` : `Rest day +${n} kcal`;
+  return el('p', `adjust-line ${adjust.delta > 0 ? 'up' : 'down'}`, text);
+}
+
+export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal, workouts, sessionPlan }) {
   const now = new Date();
   const nodes = [
     el('header', 'today-head', [
@@ -219,15 +238,17 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
       btn,
     ]));
   } else {
-    nodes.push(el('section', 'card gauge-card', [
+    const kcalGoal = r.today.cheat ? r.today.cheat.ceiling : g.calories;
+    nodes.push(el('section', `card gauge-card${r.today.cheat ? ' cheat' : ''}`, [
       el('div', 'gauge-head', [el('h3', 'card-title', 'Calories'), statusChip(r.today.status)]),
-      gauge(t.calories, g.calories),
-      el('p', 'gauge-sub muted', `${fmt(t.calories)} eaten of ${fmt(g.calories)} kcal`),
+      gauge(t.calories, kcalGoal),
+      el('p', 'gauge-sub muted', `${fmt(t.calories)} eaten of ${fmt(kcalGoal)} kcal`),
+      r.today.cheat ? el('p', 'adjust-line cheat-line', `Cheat day: up to ${fmt(kcalGoal)} kcal`) : adjustLine(r.today.adjust),
       macroBars(t, g),
-    ]));
+    ].filter(Boolean)));
     nodes.push(streakCard(r));
   }
-  if (workouts) nodes.push(trainingCard(workouts, r.today.key));
+  if (workouts) nodes.push(trainingCard(workouts, r.today.key, sessionPlan));
 
   const list = el('ol', 'meals');
   for (const e of [...entries].reverse()) list.appendChild(mealRow(e, thumbUrls.get(e.thumbPath)));
@@ -263,7 +284,73 @@ export function badgeTile(b, earned) {
   return t;
 }
 
-export function renderProgress(root, { r, seen, entries }) {
+const MAX_TOKENS = 3;
+const HITS_PER_TOKEN = 10;
+const dayName = (key, todayKey) => key === todayKey ? 'Today' : key === addDays(todayKey, 1) ? 'Tomorrow'
+  : dateFromKey(key).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+
+// Progress: cheat-day tokens, hit-day progress, this week's sessions and the bank.
+export function cheatCard(r, { onUse, onCancel }) {
+  const tiles = el('div', 'token-tiles', Array.from({ length: MAX_TOKENS }, (_, i) => {
+    const held = i < r.tokens;
+    const tile = el('span', `token-tile${held ? ' held' : ''}`, [icon('b-treat')]);
+    tile.setAttribute('aria-label', held ? 'Cheat day held' : 'Empty slot');
+    return tile;
+  }));
+  const full = r.tokens >= MAX_TOKENS;
+  const rows = [
+    el('div', 'gauge-head', [
+      el('h3', 'card-title', 'Cheat days'),
+      el('span', 'muted', `${r.tokens} of ${MAX_TOKENS} held`),
+    ]),
+    tiles,
+    el('p', 'muted cheat-line-sub', full ? 'Collection full. Use one to keep earning.'
+      : `${r.hitsTowardToken}/${HITS_PER_TOKEN} hit days to the next`),
+  ];
+  if (r.week?.usual > 0) {
+    rows.push(el('p', 'muted cheat-line-sub', `This week: ${r.week.sessions}/${r.week.usual} sessions \u00b7 ${r.week.hits}/5 hit days`));
+  }
+  rows.push(el('p', 'muted cheat-line-sub', `Bank: ${fmt(r.bank)} kcal`));
+  for (const p of r.cheatPlan || []) {
+    const cancel = el('button', 'secondary-btn cheat-cancel', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => onCancel(p.day));
+    rows.push(el('div', `cheat-planned${p.valid ? '' : ' invalid'}`, [
+      icon('b-treat'),
+      el('span', null, [
+        el('strong', null, `${dayName(p.day, r.today.key)}: cheat day`),
+        el('small', 'muted', p.valid ? `up to ${fmt(p.ceiling)} kcal` : 'not enough tokens or bank, it will not count'),
+      ]),
+      cancel,
+    ]));
+  }
+  const use = el('button', 'primary-btn', 'Use a cheat day');
+  use.type = 'button';
+  use.addEventListener('click', onUse);
+  rows.push(use);
+  return el('section', 'card cheat-card', rows);
+}
+
+// Today / Tomorrow choices for the "Use a cheat day" sheet.
+// ceilingFor(key) -> estimated ceiling in kcal or null.
+export function cheatOptions(r, { ceilingFor, onPick }) {
+  const planned = new Set((r.cheatPlan || []).map(p => p.day));
+  return [['today', r.today.key], ['tomorrow', addDays(r.today.key, 1)]].map(([which, key]) => {
+    const reason = planned.has(key) ? 'Already set' : r.canCheat?.[which];
+    const ceil = reason ? null : ceilingFor(key);
+    const label = which === 'today' ? 'Today' : 'Tomorrow';
+    const b = el('button', 'sheet-option', [
+      icon('b-treat'),
+      el('span', null, [label, el('small', 'muted', reason || (ceil ? `Eat up to about ${fmt(ceil)} kcal` : 'Spend a cheat token'))]),
+    ]);
+    b.type = 'button';
+    b.disabled = Boolean(reason);
+    b.addEventListener('click', () => onPick(key));
+    return b;
+  });
+}
+
+export function renderProgress(root, { r, seen, entries, showCheat, onUseCheat, onCancelCheat }) {
   const earned = new Set([...r.badges, ...(seen?.badges || [])]);
 
   const hero = el('section', 'card progress-hero', [
@@ -328,10 +415,10 @@ export function renderProgress(root, { r, seen, entries }) {
     ]),
   ]);
 
-  root.replaceChildren(
+  root.replaceChildren(...[
     el('header', 'today-head', [el('p', 'today-hello', 'Your progress'), el('h2', 'today-date', 'Keep the flame going')]),
-    hero, level, week, badges, how,
-  );
+    hero, level, showCheat ? cheatCard(r, { onUse: onUseCheat, onCancel: onCancelCheat }) : null, week, badges, how,
+  ].filter(Boolean));
   stagger(root);
 }
 

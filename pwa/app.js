@@ -8,8 +8,9 @@ import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
-import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard } from './screens.js';
+import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, goalsForDay, BADGES } from './game.js';
+import { planDays, usualSessions, weekStart } from './activity.js';
+import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -391,7 +392,7 @@ els.signoutBtn.addEventListener('click', async () => {
 function resetSignedOutUI() {
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
   entriesCache = [];
   profile = null;
   currentTab = 'today';
@@ -468,11 +469,26 @@ async function refresh() {
   loadWorkouts();
 }
 
+// Map<workoutId, true if a usual session, false if extra>, the same plan the
+// replay judges with. Empty before activity-adjusted judging starts.
+function sessionPlan() {
+  const out = new Map();
+  if (!activityFrom || !activityRows.length) return out;
+  const firstKey = goalHistory.length ? goalHistory[0].from : null;
+  const usualForWeek = monday =>
+    usualSessions(goalsForDay(goalHistory, firstKey && monday < firstKey ? firstKey : monday), profile?.activity);
+  for (const [day, d] of planDays(activityRows, usualForWeek)) {
+    if (day < activityFrom) continue;
+    for (const x of d.sessions) out.set(x.id, x.usual);
+  }
+  return out;
+}
+
 // Put the Training card into the drawn Today screen without redrawing it
 // (a full redraw would replay the gauge animation).
 function placeTrainingCard() {
   const root = $('today-body');
-  const card = trainingCard(hevy.workouts, lastReplay.today.key);
+  const card = trainingCard(hevy.workouts, lastReplay.today.key, sessionPlan());
   const old = root.querySelector('.training-card');
   if (old) old.replaceWith(card);
   else root.querySelector('.section-head')?.before(card);
@@ -527,7 +543,10 @@ async function saveCheatDays(next) {
 }
 
 // Spend a cheat token on a day (one entry per day, old ones dropped).
+// Only today and tomorrow can be set.
 async function useCheatDay(day) {
+  const today = localDayKey();
+  if (day !== today && day !== addDays(today, 1)) return;
   const now = Date.now();
   const next = cheatDays.filter(c => c.day !== day && now - c.at < CHEAT_KEEP_MS).concat({ day, at: now });
   try {
@@ -584,13 +603,41 @@ function renderTodayTab() {
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
     workouts: hevy.workouts,
+    sessionPlan: sessionPlan(),
   });
 }
 
 function renderProgressTab() {
   if (!lastReplay) return;
-  renderProgress($('progress-body'), { r: { ...lastReplay, level: shownLevel() }, seen: readSeen(), entries: entriesCache });
+  renderProgress($('progress-body'), {
+    r: { ...lastReplay, level: shownLevel() }, seen: readSeen(), entries: entriesCache,
+    showCheat: activityRows.length > 0,
+    onUseCheat: openCheatSheet,
+    onCancelCheat: cancelCheatDay,
+  });
 }
+
+/* ---------- cheat-day sheet ---------- */
+
+function closeCheatSheet() { $('cheat-sheet').hidden = true; }
+
+function openCheatSheet() {
+  if (!lastReplay) return;
+  const r = lastReplay;
+  // Rough ceiling: that day's adjusted goal plus the bank, capped at half the base goal.
+  const ceilingFor = key => {
+    const base = goalsForDay(goalHistory, key)?.calories;
+    const adjusted = r.targets.get(key)?.goals?.calories;
+    return base && adjusted ? adjusted + Math.min(r.bank, 0.5 * base) : null;
+  };
+  $('cheat-options').replaceChildren(...cheatOptions(r, {
+    ceilingFor,
+    onPick: key => { closeCheatSheet(); useCheatDay(key); },
+  }));
+  $('cheat-sheet').hidden = false;
+}
+$('cheat-cancel').addEventListener('click', closeCheatSheet);
+$('cheat-sheet').addEventListener('click', e => { if (e.target === $('cheat-sheet')) closeCheatSheet(); });
 
 // Goal history with today's goals set. If entries never loaded (offline
 // start), load them first so the migration isn't lost.
@@ -613,7 +660,7 @@ let celebrating = false;
 async function checkCelebrations() {
   if (!lastReplay || !session || celebrating) return;
   const due = celebrationsDue(lastReplay, readSeen());
-  const any = due.firstRun || due.streakGain || due.streakLost || due.levelUps.length || due.newBadges.length;
+  const any = due.firstRun || due.streakGain || due.streakLost || due.levelUps.length || due.newBadges.length || due.newTokens;
   if (!any) return;
   // Local copy first, so a failed server save can't replay these.
   localStorage.setItem(seenKey(), JSON.stringify(due.nextSeen));
@@ -634,6 +681,7 @@ async function checkCelebrations() {
       const b = BADGES.find(x => x.id === id);
       if (b) await queueOverlay('badge', b);
     }
+    for (let i = 0; i < due.newTokens; i++) await queueOverlay('token', { tokens: lastReplay.tokens });
   } finally {
     celebrating = false;
     if (currentTab === 'progress') renderProgressTab();
@@ -676,7 +724,7 @@ function daySummary(day) {
     ]),
   ]);
   const state = day.key && lastReplay?.days.get(day.key);
-  const VERDICT = { hit: ['Goals hit', 'i-flame'], frozen: ['Freeze used', 'i-ice'], miss: ['Missed', 'i-target'], unresolved: ['Fix a meal', 'i-pencil'] };
+  const VERDICT = { hit: ['Goals hit', 'i-flame'], frozen: ['Freeze used', 'i-ice'], miss: ['Missed', 'i-target'], unresolved: ['Fix a meal', 'i-pencil'], cheat: ['Cheat day', 'b-treat'] };
   if (VERDICT[state]) {
     head.firstChild.appendChild(el('span', `verdict v-${state}`, [icon(VERDICT[state][1]), el('span', null, VERDICT[state][0])]));
   }
@@ -829,6 +877,7 @@ els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 // Ordered by z-index, highest first.
 const ESC_CLOSERS = [
   ['lightbox', () => { els.lightbox.hidden = true; }],
+  ['cheat-sheet', closeCheatSheet],
   ['goals-sheet', () => $('goals-cancel').click()],
   ['source-sheet', () => $('source-cancel').click()],
   ['plan-source-sheet', () => $('plan-new-cancel').click()],
