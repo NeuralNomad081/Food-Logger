@@ -99,6 +99,24 @@ export const FoodAPI = {
     });
   },
 
+  // Goals, profile (goal calculator inputs) and time zone in one update.
+  // updateUser merges top-level metadata keys, so others are kept.
+  async saveProfile(profile, goals) {
+    return log.time('saveProfile', async () => {
+      const data = { profile };
+      if (goals) data.goals = goals;
+      const { data: res, error } = await sb.auth.updateUser({ data });
+      assertOk(error, 'saveProfile:');
+      return res.user?.user_metadata || {};
+    });
+  },
+
+  // The nightly review runs at 11 PM in this zone.
+  async saveTimeZone(tz) {
+    const { error } = await sb.auth.updateUser({ data: { tz } });
+    assertOk(error, 'saveTimeZone:');
+  },
+
   /* ---------- entries ---------- */
 
   async listEntries() {
@@ -214,6 +232,83 @@ export const FoodAPI = {
       .sort((a, b) => b[1] - a[1])
       .slice(0, limit)
       .map(([name]) => name);
+  },
+
+  /* ---------- day reviews ---------- */
+
+  // Reviews for local days from..to ('YYYY-MM-DD', inclusive), keyed by day.
+  async listReviews(from, to) {
+    const { data, error } = await sb.from('day_reviews')
+      .select('*').gte('day', from).lte('day', to);
+    assertOk(error, 'listReviews:');
+    return new Map(data.map(r => [r.day, r]));
+  },
+
+  // Ask the server to review a day now. Returns the review, or { skipped }.
+  async requestReview(day, trigger = 'manual') {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return log.time(`review ${day}`, () => this.callApi('/api/review', { day, tz, trigger }));
+  },
+
+  /* ---------- meal plans ---------- */
+
+  async listPlans() {
+    const { data, error } = await sb.from('meal_plans')
+      .select('*').order('created_at', { ascending: false });
+    assertOk(error, 'listPlans:');
+    return data;
+  },
+
+  // Insert (no id) or update a plan; returns the saved row.
+  async savePlan(plan) {
+    const row = {
+      title: plan.title, source: plan.source, days: plan.days,
+      targets: plan.targets || {}, notes: plan.notes || '',
+    };
+    const q = plan.id
+      ? sb.from('meal_plans').update({ ...row, updated_at: new Date().toISOString() }).eq('id', plan.id)
+      : sb.from('meal_plans').insert(row);
+    const { data, error } = await q.select().single();
+    assertOk(error, 'savePlan:');
+    return data;
+  },
+
+  async deletePlan(id) {
+    const { error } = await sb.from('meal_plans').delete().eq('id', id);
+    assertOk(error, 'deletePlan:');
+  },
+
+  // Make a plan the active one; null deactivates all.
+  async activatePlan(id) {
+    const { error } = await sb.rpc('activate_meal_plan', { plan_id: id });
+    assertOk(error, 'activatePlan:');
+  },
+
+  // AI plan: { action: 'generate', days, notes } or { action: 'estimate', days }.
+  async planWithAI(body) {
+    return log.time(`plan ${body.action}`, () => this.callApi('/api/plan', body));
+  },
+
+  // POST JSON to one of our functions with the user's token.
+  async callApi(path, body) {
+    const session = await this.getSession();
+    if (!session) throw new Error('Not signed in');
+    let res, out;
+    try {
+      res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
+        body: JSON.stringify(body),
+      });
+      out = await res.json().catch(() => ({}));
+    } catch {
+      throw new Error('Could not reach the server. Check your connection and try again.');
+    }
+    if (!res.ok) {
+      log.error(`${path} HTTP ${res.status}:`, out.error || '(no body)', out.requestId ? `requestId=${out.requestId}` : '');
+      throw new Error(out.error || `Request failed (${res.status})`);
+    }
+    return out;
   },
 
   /* ---------- AI analysis (Groq via Vercel function) ---------- */

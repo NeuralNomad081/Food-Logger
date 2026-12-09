@@ -62,6 +62,7 @@ Then in Vercel dashboard → Project → **Settings → Environment Variables**,
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → `service_role` (secret!) |
 | `GROQ_API_KEY` | from Groq console |
 | `GROQ_MODEL` | *(optional)* default `qwen/qwen3.8-27b` |
+| `GROQ_TEXT_MODEL` | *(optional)* model for day reviews and meal plans; defaults to `GROQ_MODEL` |
 
 Redeploy after adding env vars (`vercel --prod`).
 
@@ -86,12 +87,20 @@ Browser (PWA)
        looks each food up in public.foods (barcode → Open Food Facts,
        brand → OFF India, Indian dish → INDB, else USDA/IFCT; AI estimate
        if nothing matches) → per-100 g × grams → writes entries.analysis
+ ├── POST /api/review   — AI review of one local day → day_reviews
+ ├── POST /api/plan     — AI meal plan: generate from goals, or estimate a typed plan
+ └── nightly-review     — private function on a Vercel Schedule (hourly);
+                          reviews each user whose local time is 11 PM
 ```
 
 - Images downscaled client-side: 1280px JPEG (sent to Groq) + 200px thumbnail.
 - New entry → saved → analysis fires automatically; card updates to `🔥 N kcal · P/C/F`.
 - Re-analyze button inside entry editor.
 - Each day shows a totals card (kcal + P/C/F from analyzed meals). 🎯 in the header sets optional daily goals, stored in the user's Supabase `user_metadata.goals` (syncs across devices, no table needed).
+- Three tabs: **Meals** (the feed), **Diary** (month calendar with each day's calories and review score; tap a day for totals, review and meals) and **Plan** (meal plans).
+- **Goal calculator** ("Calculate from my details" in the 🎯 sheet, [goals.js](goals.js)): Mifflin-St Jeor (or Katch-McArdle with body fat %) × activity, a deficit or surplus as % of body weight per week, protein 1.2–2.2 g/kg by goal and training, fat ~27 %, carbs the rest, fibre 14 g/1000 kcal. Sources are in the file header. Saves `user_metadata.profile` and `user_metadata.goals`.
+- **Day review**: at 11 PM local time (from `user_metadata.tz`, saved by the app on sign-in) the `nightly-review` schedule scores the day 1–10 with AI, against the goals, profile and active meal plan. Improvements are listed only when the score is below 8. On Hobby a run can start up to 15 minutes late. If a night is missed, the app reviews yesterday when it next opens; "Review my day so far" runs one any time. Schedules are active in production only.
+- **Meal plans** ([planner.js](planner.js), [plans.js](plans.js)): "Create with AI" builds 1, 3 or 7 days for the goals and diet; "Write my own" turns typed meals into portions and macros. One plan is active at a time (`activate_meal_plan`); a 7-day plan maps to weekdays.
 - Export button downloads full JSON (metadata + images as data URLs).
 - Service worker caches app shell only — data always live. Bump `CACHE_VERSION` in [`sw.js`](sw.js) when shell files change.
 
@@ -108,6 +117,12 @@ Browser (PWA)
 | `image_path` / `thumb_path` | text | `<user_id>/<id>.jpg` in `meals` bucket |
 | `barcodes` | text[] | up to 5 packaged-product barcodes, looked up on Open Food Facts |
 | `analysis` | jsonb | `{status}` → `{status:'done', calories, protein_g, carbs_g, fat_g, foods[], confidence, model, analyzed_at, edited_at?}`. Each food: `name, quantity, grams, calories, protein_g, carbs_g, fat_g, per100, source, food_id, matched_name`. Older entries have foods without `per100`/`grams` and render read-only. |
+
+## Day reviews (`public.day_reviews`) and meal plans (`public.meal_plans`)
+
+`day_reviews`: one row per `(user_id, day)` (`day` is the user's local date): `score` 1–10, `headline`, `summary`, `went_well[]`, `suggestions[]`, `improvements[{title, detail}]` (empty when score ≥ 8), `totals`, `goals`, `model`, `trigger` (`manual` / `nightly` / `catchup`). Users can only read their rows; only the server writes.
+
+`meal_plans`: `title`, `source` (`ai` / `manual`), `days` (`[{label, meals: [{slot, name, items: [{name, quantity, calories, protein_g, carbs_g, fat_g}]}]}]`), `targets` (goals at the time), `notes`, `active` (at most one per user). Full CRUD for the owner through RLS.
 
 ## Nutrition data (`public.foods`)
 
@@ -139,7 +154,9 @@ Re-running an import updates rows in place. Optional Vercel env var `OFF_USER_AG
 
 **Client** ([logger.js](logger.js)): warnings/errors always print to console; verbose logs (API timings, image sizes, auth events) enable with `?debug=1` on the URL or `localStorage.setItem('foodlog:debug', '1')`. Last 300 log lines always buffered — run `__foodlogDump()` in the console to get them as text (works even when debug was off). Uncaught errors and promise rejections are captured too.
 
-**Server** ([api/analyze.js](api/analyze.js)): one JSON line per stage — auth, entry lookup, image download (KB, ms), Groq call (ms, tokens), save — all tied by a `rid` request id. View in Vercel → Project → Logs (filter `/api/analyze`). Error responses include `requestId` so a user report can be matched to server logs.
+**Scheduled review**: `vercel schedules executions list nightly-review --since 7d` shows runs; `vercel schedules invoke nightly-review` runs one now (it only reviews users whose local time is in the 11 PM hour).
+
+**Server** ([api/analyze.js](api/analyze.js); review and plan functions log the same way with a `scope`): one JSON line per stage — auth, entry lookup, image download (KB, ms), Groq call (ms, tokens), save — all tied by a `rid` request id. View in Vercel → Project → Logs (filter `/api/analyze`). Error responses include `requestId` so a user report can be matched to server logs.
 
 ## Local development
 

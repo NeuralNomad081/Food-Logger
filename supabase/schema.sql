@@ -152,6 +152,96 @@ $$;
 revoke execute on function public.search_foods(text, int, text[]) from public, anon;
 grant execute on function public.search_foods(text, int, text[]) to authenticated, service_role;
 
+-- ============ day reviews (nightly AI review) ============
+-- One row per user per local calendar day. Written only by the server
+-- (api/review.js on request, api/nightly-review.js at 11 PM local time);
+-- users can read their own.
+
+create table if not exists public.day_reviews (
+  user_id      uuid not null references auth.users(id) on delete cascade,
+  day          date not null,                  -- the user's local date
+  score        smallint not null check (score between 1 and 10),
+  headline     text not null default '',
+  summary      text not null default '',
+  went_well    jsonb not null default '[]'::jsonb,   -- string[]
+  suggestions  jsonb not null default '[]'::jsonb,   -- string[], always
+  improvements jsonb not null default '[]'::jsonb,   -- [{title, detail}], only when score < 8
+  totals       jsonb not null default '{}'::jsonb,   -- {calories, protein_g, carbs_g, fat_g, meals, uncounted}
+  goals        jsonb not null default '{}'::jsonb,   -- goals in force that day
+  model        text,
+  trigger      text not null default 'manual' check (trigger in ('manual', 'nightly', 'catchup')),
+  created_at   timestamptz not null default now(),
+  primary key (user_id, day)
+);
+
+alter table public.day_reviews enable row level security;
+
+drop policy if exists "day_reviews_select_own" on public.day_reviews;
+create policy "day_reviews_select_own" on public.day_reviews
+  for select to authenticated using ((select auth.uid()) = user_id);
+
+-- ============ meal plans ============
+-- days: [{label, meals: [{slot, name, items: [{name, quantity, calories,
+-- protein_g, carbs_g, fat_g}]}]}]. At most one active plan per user.
+
+create table if not exists public.meal_plans (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  title       text not null default 'Meal plan',
+  source      text not null check (source in ('manual', 'ai')),
+  days        jsonb not null default '[]'::jsonb,
+  targets     jsonb not null default '{}'::jsonb,   -- goals the plan was built for
+  notes       text not null default '',
+  active      boolean not null default false,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists meal_plans_user_idx on public.meal_plans (user_id, created_at desc);
+create unique index if not exists meal_plans_one_active
+  on public.meal_plans (user_id) where active;
+
+alter table public.meal_plans enable row level security;
+
+drop policy if exists "meal_plans_select_own" on public.meal_plans;
+create policy "meal_plans_select_own" on public.meal_plans
+  for select to authenticated using ((select auth.uid()) = user_id);
+
+drop policy if exists "meal_plans_insert_own" on public.meal_plans;
+create policy "meal_plans_insert_own" on public.meal_plans
+  for insert to authenticated with check ((select auth.uid()) = user_id);
+
+drop policy if exists "meal_plans_update_own" on public.meal_plans;
+create policy "meal_plans_update_own" on public.meal_plans
+  for update to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+drop policy if exists "meal_plans_delete_own" on public.meal_plans;
+create policy "meal_plans_delete_own" on public.meal_plans
+  for delete to authenticated using ((select auth.uid()) = user_id);
+
+-- Make one plan the active one (or none, with null). Deactivates first: a
+-- unique index is checked row by row, so one UPDATE could trip it.
+drop function if exists public.activate_meal_plan(uuid);
+create function public.activate_meal_plan(plan_id uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  update public.meal_plans set active = false, updated_at = now()
+   where user_id = (select auth.uid()) and active and id is distinct from plan_id;
+  if plan_id is not null then
+    update public.meal_plans set active = true, updated_at = now()
+     where user_id = (select auth.uid()) and id = plan_id;
+  end if;
+end;
+$$;
+
+revoke execute on function public.activate_meal_plan(uuid) from public, anon;
+grant execute on function public.activate_meal_plan(uuid) to authenticated;
+
 -- ============ hardening ============
 -- Supabase's auto-RLS event-trigger handler; API roles never call it directly.
 do $$ begin

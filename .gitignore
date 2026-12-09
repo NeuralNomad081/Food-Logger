@@ -11,3 +11,4 @@ dist/
 build/
 .vercel/
 .claude/
+.env*

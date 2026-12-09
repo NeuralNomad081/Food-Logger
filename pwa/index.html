@@ -32,6 +32,10 @@
       <symbol id="i-signout" viewBox="0 0 24 24"><path d="M14 4.5H6.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1H14M10.5 12h10m0 0-3.5-3.5M20.5 12 17 15.5"/></symbol>
       <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5a1.5 1.5 0 0 1 1.5-1.5h2.3l1.5-2h5.4l1.5 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.75" r="3.5"/></symbol>
       <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.5"/><path d="m4.5 17 4.5-4.5 3.5 3.5 2.5-2.5 4.5 4.5"/></symbol>
+      <symbol id="i-prev" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2l5.5 1.8-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5l-1.8-5.5A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/></symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4.5 19.5h4l10-10a2.1 2.1 0 0 0-4-4l-10 10z"/></symbol>
     </defs>
   </svg>
 
@@ -43,6 +47,12 @@
       <button id="signout-btn" class="icon-btn" title="Sign out" aria-label="Sign out" hidden><svg class="icon"><use href="#i-signout"/></svg></button>
     </nav>
   </header>
+
+  <nav id="tabs" class="tabs" aria-label="Sections" hidden>
+    <button type="button" data-tab="meals" class="active" aria-current="page">Meals</button>
+    <button type="button" data-tab="diary">Diary</button>
+    <button type="button" data-tab="plan">Plan</button>
+  </nav>
 
   <!-- Shown when config.js still has placeholders -->
   <main id="setup-view" class="center-view" hidden>
@@ -82,6 +92,26 @@
     </div>
   </main>
 
+  <!-- Diary: month calendar + one day's totals, review and meals -->
+  <main id="diary-view" class="log-view" hidden>
+    <section class="calendar" aria-labelledby="cal-title">
+      <header class="cal-head">
+        <button type="button" class="icon-btn" id="cal-prev" aria-label="Previous month"><svg class="icon"><use href="#i-prev"/></svg></button>
+        <h2 class="cal-title" id="cal-title" aria-live="polite"></h2>
+        <button type="button" class="icon-btn" id="cal-next" aria-label="Next month"><svg class="icon"><use href="#i-next"/></svg></button>
+      </header>
+      <div class="cal-weekdays" aria-hidden="true"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+      <div class="cal-grid" id="cal-grid" role="grid"></div>
+      <p class="cal-legend muted"><span class="dot good"></span>8+ <span class="dot ok"></span>5-7 <span class="dot low"></span>below 5 day score</p>
+    </section>
+    <section class="day diary-day" id="diary-day" aria-live="polite"></section>
+  </main>
+
+  <!-- Meal plan -->
+  <main id="plan-view" class="log-view" hidden>
+    <div id="plan-body"></div>
+  </main>
+
   <button id="add-btn" class="fab" aria-label="Log a meal" hidden>
     <svg class="icon"><use href="#i-camera"/></svg><span>Log meal</span>
   </button>
@@ -101,7 +131,8 @@
   <div id="goals-sheet" class="sheet-backdrop" hidden>
     <form class="sheet goals-form" id="goals-form" role="dialog" aria-labelledby="goals-title">
       <h2 class="sheet-title" id="goals-title">Daily goals</h2>
-      <p class="muted sheet-hint">Set only what you track. Leave a field empty for no goal.</p>
+      <button type="button" class="sheet-option calc-link" id="goals-calc"><svg class="icon"><use href="#i-spark"/></svg><span>Calculate from my details<small class="muted">Height, weight, activity and goal</small></span></button>
+      <p class="muted sheet-hint">Or set them yourself. Leave a field empty for no goal.</p>
       <div class="goals-grid">
         <label><span>Calories <span class="muted">kcal</span></span>
           <input class="input" type="number" name="calories" inputmode="numeric" min="0" max="20000" step="1" placeholder="2000">
@@ -119,6 +150,92 @@
       <button type="submit" class="primary-btn" id="goals-save">Save goals</button>
       <button type="button" class="sheet-option cancel" id="goals-cancel">Cancel</button>
     </form>
+  </div>
+
+  <!-- New meal plan: choose how -->
+  <div id="plan-source-sheet" class="sheet-backdrop" hidden>
+    <div class="sheet" role="dialog" aria-label="New meal plan">
+      <h2 class="sheet-title">New meal plan</h2>
+      <button class="sheet-option" id="plan-new-ai"><svg class="icon"><use href="#i-spark"/></svg><span>Create with AI<small class="muted">Built for your goals and diet</small></span></button>
+      <button class="sheet-option" id="plan-new-manual"><svg class="icon"><use href="#i-pencil"/></svg><span>Write my own<small class="muted">Type your meals; AI fills in the nutrition</small></span></button>
+      <button class="sheet-option cancel" id="plan-new-cancel">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Goal calculator -->
+  <div id="calc" class="editor" role="dialog" aria-labelledby="calc-title" hidden>
+    <header class="editor-header">
+      <button id="calc-cancel" class="text-btn">Cancel</button>
+      <h2 id="calc-title">Goal calculator</h2>
+      <button id="calc-save" class="text-btn primary" disabled>Use these</button>
+    </header>
+    <form class="editor-body calc-form" id="calc-form" novalidate>
+      <div class="field-label" id="sex-label">Sex <span class="muted">for the energy equation</span></div>
+      <div class="segmented two" data-field="sex" role="radiogroup" aria-labelledby="sex-label">
+        <button type="button" data-value="female">Female</button>
+        <button type="button" data-value="male">Male</button>
+      </div>
+
+      <div class="calc-row">
+        <label><span class="field-label">Birth year</span>
+          <input class="input" name="birth_year" type="number" inputmode="numeric" min="1920" max="2010" placeholder="1995"></label>
+        <label><span class="field-label">Height <span class="muted">cm</span></span>
+          <input class="input" name="height_cm" type="number" inputmode="decimal" min="120" max="230" step="0.5" placeholder="170"></label>
+      </div>
+      <div class="calc-row">
+        <label><span class="field-label">Weight <span class="muted">kg</span></span>
+          <input class="input" name="weight_kg" type="number" inputmode="decimal" min="30" max="300" step="0.1" placeholder="70"></label>
+        <label><span class="field-label">Body fat <span class="muted">% optional</span></span>
+          <input class="input" name="body_fat_pct" type="number" inputmode="decimal" min="3" max="60" step="0.5" placeholder="—"></label>
+      </div>
+
+      <label class="field-label" for="calc-activity">Activity</label>
+      <select class="input" id="calc-activity" name="activity"></select>
+
+      <div class="field-label" id="training-label">Exercise</div>
+      <div class="segmented three" data-field="training" role="radiogroup" aria-labelledby="training-label">
+        <button type="button" data-value="none">None</button>
+        <button type="button" data-value="cardio">Cardio/sport</button>
+        <button type="button" data-value="strength">Weights</button>
+      </div>
+
+      <div class="field-label" id="goal-label">Goal</div>
+      <div class="segmented three" data-field="goal" role="radiogroup" aria-labelledby="goal-label">
+        <button type="button" data-value="lose">Lose fat</button>
+        <button type="button" data-value="maintain">Maintain</button>
+        <button type="button" data-value="gain">Build muscle</button>
+      </div>
+
+      <div id="pace-wrap">
+        <div class="field-label" id="pace-label">Pace</div>
+        <div class="segmented three" data-field="pace" role="radiogroup" aria-labelledby="pace-label">
+          <button type="button" data-value="slow">Gentle</button>
+          <button type="button" data-value="standard">Steady</button>
+          <button type="button" data-value="fast">Faster</button>
+        </div>
+      </div>
+
+      <label class="field-label" for="calc-diet">Diet</label>
+      <select class="input" id="calc-diet" name="diet"></select>
+
+      <label class="field-label" for="calc-cuisine">Food you like <span class="muted">for meal plans</span></label>
+      <input class="input" id="calc-cuisine" name="cuisine" type="text" maxlength="120" placeholder="North Indian home food, South Indian breakfasts" autocomplete="off">
+
+      <label class="field-label" for="calc-avoid">Allergies or foods to avoid <span class="muted">optional</span></label>
+      <input class="input" id="calc-avoid" name="avoid" type="text" maxlength="120" placeholder="peanuts, mushrooms" autocomplete="off">
+
+      <section class="calc-result" id="calc-result" aria-live="polite"></section>
+    </form>
+  </div>
+
+  <!-- Meal plan builder: AI options, manual entry, preview -->
+  <div id="plan-editor" class="editor" role="dialog" aria-labelledby="plan-editor-title" hidden>
+    <header class="editor-header">
+      <button id="plan-editor-cancel" class="text-btn">Cancel</button>
+      <h2 id="plan-editor-title">Meal plan</h2>
+      <button id="plan-editor-save" class="text-btn primary" hidden>Save</button>
+    </header>
+    <div class="editor-body" id="plan-editor-body"></div>
   </div>
 
   <!-- Meal editor (new entry + edit existing) -->

@@ -1,6 +1,6 @@
 /* Food Logger service worker — cache-first app shell.
  * Bump CACHE_VERSION on every deploy that changes any shell file. */
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const CACHE_NAME = `food-logger-${CACHE_VERSION}`;
 
 const SHELL = [
@@ -13,6 +13,12 @@ const SHELL = [
   'logger.js',
   'nutrition.js',
   'barcode.js',
+  'ui.js',
+  'goals.js',
+  'plans.js',
+  'calc.js',
+  'diary.js',
+  'planner.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

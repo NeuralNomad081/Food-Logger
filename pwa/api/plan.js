@@ -1,0 +1,100 @@
+/*
+ * POST /api/plan
+ * Auth: Supabase user JWT in Authorization: Bearer <token>.
+ *
+ *   { action: 'generate', days: 1-7, notes? }
+ *     AI writes a meal plan for the user's goals and profile.
+ *   { action: 'estimate', days: [{ label, meals: [{ slot, text }] }] }
+ *     AI turns a plan the user typed into foods with portions and macros.
+ *
+ * Returns { days } in the plans.js shape. Nothing is saved here: the app
+ * shows the plan and saves it to meal_plans (RLS) when the user keeps it.
+ */
+import { describeProfile } from '../goals.js';
+import { normalizeDays, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
+import { newRid, makeLogger, missingEnv, serviceClient, verifyUser, groqJSON } from './_shared.js';
+
+const SHAPE = `Respond with ONLY a JSON object, exactly:
+{"days": [{"label": "string", "meals": [{"slot": "breakfast" | "lunch" | "snack" | "dinner", "name": "dish or meal name", "items": [{"name": "food", "quantity": "household measure and grams, e.g. 1 katori (150 g)", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}]}]}]}
+Numbers are for the stated quantity. Use realistic values from food-composition data (IFCT/INDB for Indian foods, USDA otherwise).`;
+
+const GENERATE = `You are a registered dietitian writing a practical home meal plan.
+Rules:
+- Hit the daily targets: calories within 5%, protein at or above target, carbs and fat close.
+- Strictly follow the diet preference (vegetarian: no meat, fish or egg; eggetarian: eggs allowed; vegan: no dairy, egg or honey; jain: also no onion, garlic or root vegetables) and avoid anything listed as avoided or allergic.
+- Use the preferred cuisine, everyday ingredients and simple home cooking; vary meals across days.
+- Include vegetables or fruit in most meals and enough fibre; spread protein across meals.
+- 3 main meals plus 1-2 snacks unless the notes say otherwise.
+${SHAPE}`;
+
+const ESTIMATE = `You are a dietitian converting a meal plan someone typed into structured foods.
+Rules:
+- Keep their foods and meals; do not add or replace anything.
+- Split each meal into its separate foods. Where no amount is given, assume a typical single adult portion and say so in "quantity".
+- Keep each day's label and each meal's slot as given.
+${SHAPE}`;
+
+function targetsLine(goals) {
+  const g = goals || {};
+  if (!g.calories) return 'No targets set: plan for a balanced maintenance diet for this person.';
+  return `${g.calories} kcal, protein ${g.protein_g ?? '?'} g, carbs ${g.carbs_g ?? '?'} g, fat ${g.fat_g ?? '?'} g`
+    + (g.fiber_g ? `, fibre ${g.fiber_g} g` : '');
+}
+
+export default async function handler(req, res) {
+  const rid = newRid();
+  const log = makeLogger(rid, 'plan');
+  const fail = (status, error, meta) => {
+    log.error('request failed', { status, error, ...meta });
+    return res.status(status).json({ error, requestId: rid });
+  };
+
+  if (req.method !== 'POST') return fail(405, 'Method not allowed');
+  const missing = missingEnv();
+  if (missing.length) return fail(500, 'Server not configured (missing env vars)', { missing });
+
+  const supabase = serviceClient();
+  const user = await verifyUser(supabase, req);
+  if (!user) return fail(401, 'Invalid auth token');
+  const meta = user.user_metadata || {};
+  const action = req.body?.action;
+  log.info('request', { user: user.id.slice(0, 8), action });
+
+  let system, prompt, maxTokens;
+  if (action === 'generate') {
+    const n = Math.min(MAX_DAYS, Math.max(1, Math.round(Number(req.body?.days)) || 1));
+    const labels = n === 7 ? WEEKDAYS : Array.from({ length: n }, (_, i) => `Day ${i + 1}`);
+    system = GENERATE;
+    prompt = [
+      `Person: ${describeProfile(meta.profile)}`,
+      `Daily targets: ${targetsLine(meta.goals)}`,
+      `Write ${n} day${n > 1 ? 's' : ''}, labelled: ${labels.join(', ')}.`,
+      req.body?.notes ? `Their notes: ${String(req.body.notes).slice(0, 500)}` : null,
+    ].filter(Boolean).join('\n');
+    maxTokens = 1800 * n + 500;
+  } else if (action === 'estimate') {
+    const days = (Array.isArray(req.body?.days) ? req.body.days : []).slice(0, MAX_DAYS);
+    const text = days.map((d, i) => {
+      const meals = (Array.isArray(d?.meals) ? d.meals : [])
+        .filter(m => SLOTS.includes(m?.slot) && String(m?.text ?? '').trim())
+        .map(m => `  ${m.slot} (${SLOT_LABEL[m.slot]}): ${String(m.text).slice(0, 600)}`);
+      return meals.length ? `${String(d?.label || `Day ${i + 1}`).slice(0, 40)}:\n${meals.join('\n')}` : null;
+    }).filter(Boolean);
+    if (!text.length) return fail(400, 'Write at least one meal');
+    system = ESTIMATE;
+    prompt = `Person: ${describeProfile(meta.profile)}\n\nTheir plan:\n${text.join('\n\n')}`;
+    maxTokens = 1500 * text.length + 500;
+  } else {
+    return fail(400, "action must be 'generate' or 'estimate'");
+  }
+
+  try {
+    const { data } = await groqJSON({ system, user: prompt, maxTokens, temperature: action === 'generate' ? 0.6 : 0.2, log });
+    const days = normalizeDays(data.days);
+    if (!days.length) return fail(502, 'The AI returned an empty plan, try again');
+    log.info('done', { days: days.length });
+    return res.status(200).json({ days });
+  } catch (err) {
+    return fail(502, 'Could not build the plan, try again', { detail: err.message });
+  }
+}

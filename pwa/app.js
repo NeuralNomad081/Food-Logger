@@ -4,10 +4,12 @@ import { isConfigured } from './config.js';
 import { createLogger } from './logger.js';
 import { scaleFood, sumFoods } from './nutrition.js';
 import { isValidBarcode, decodeBarcodeFromFile } from './barcode.js';
+import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
+import { initCalc, openCalc } from './calc.js';
+import { initDiary, renderDiary, resetDiary } from './diary.js';
+import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
 
 const log = createLogger('app');
-
-const $ = id => document.getElementById(id);
 
 const els = {
   setupView: $('setup-view'),
@@ -59,6 +61,12 @@ const els = {
 
 const GOAL_KEYS = ['calories', 'protein_g', 'carbs_g', 'fat_g'];
 let goals = {};
+// Goal-calculator inputs (user_metadata.profile), or null.
+let profile = null;
+// All entries from the last renderLog, newest first; the diary reads these.
+let entriesCache = [];
+// Visible tab when signed in: 'meals' | 'diary' | 'plan'.
+let currentTab = 'meals';
 
 // Editor state: null when closed.
 let draft = null;
@@ -70,13 +78,6 @@ const analyzing = new Set();
 let topTags = [];
 
 /* ---------- utils ---------- */
-
-function toast(msg, ms = 2400) {
-  els.toast.textContent = msg;
-  els.toast.hidden = false;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { els.toast.hidden = true; }, ms);
-}
 
 function revokeUrls() {
   objectUrls.forEach(URL.revokeObjectURL);
@@ -122,7 +123,6 @@ function timeLabel(ms) {
 
 const MEAL_LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
-const fmt = n => Math.round(n).toLocaleString();
 
 // Where a food's numbers came from (analysis.foods[].source).
 const SOURCE_LABELS = {
@@ -134,15 +134,6 @@ const SOURCE_CREDITS = {
   fndds: 'USDA FoodData Central', sr_legacy: 'USDA FoodData Central',
   indb: 'Indian Nutrient Databank', ifct: 'IFCT 2017 (ICMR-NIN)', off: 'Open Food Facts (ODbL)',
 };
-
-// Small DOM helper: el('div', 'class', 'text' | [children])
-function el(tag, className, content) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (Array.isArray(content)) node.append(...content);
-  else if (content != null) node.textContent = content;
-  return node;
-}
 
 // Status copy for an entry whose estimate isn't done.
 function pendingStatus(analysis, entryId) {
@@ -201,14 +192,42 @@ async function processFile(file) {
 
 function showView(name) {
   log.debug('view:', name);
+  const signedIn = name === 'log';
   els.setupView.hidden = name !== 'setup';
   els.authView.hidden = name !== 'auth';
-  els.logView.hidden = name !== 'log';
-  els.addBtn.hidden = name !== 'log';
-  els.exportBtn.hidden = name !== 'log';
-  els.goalsBtn.hidden = name !== 'log';
-  els.signoutBtn.hidden = name !== 'log';
+  $('tabs').hidden = !signedIn;
+  els.exportBtn.hidden = !signedIn;
+  els.goalsBtn.hidden = !signedIn;
+  els.signoutBtn.hidden = !signedIn;
+  if (signedIn) {
+    setTab(currentTab);
+  } else {
+    for (const id of ['log-view', 'diary-view', 'plan-view']) $(id).hidden = true;
+    els.addBtn.hidden = true;
+  }
 }
+
+function setTab(tab) {
+  currentTab = tab;
+  els.logView.hidden = tab !== 'meals';
+  $('diary-view').hidden = tab !== 'diary';
+  $('plan-view').hidden = tab !== 'plan';
+  els.addBtn.hidden = tab === 'plan';
+  for (const b of $('tabs').querySelectorAll('button')) {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+  window.scrollTo(0, 0);
+  if (tab === 'diary') renderDiary();
+  if (tab === 'plan') renderPlan();
+}
+
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-tab]');
+  if (b && b.dataset.tab !== currentTab) setTab(b.dataset.tab);
+});
 
 /* ---------- auth ---------- */
 
@@ -321,7 +340,15 @@ els.signoutBtn.addEventListener('click', async () => {
 // Drop everything belonging to the signed-out user.
 function resetSignedOutUI() {
   closeEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox]) sheet.hidden = true;
+  closePlanEditor();
+  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox, $('calc'), $('plan-source-sheet')]) sheet.hidden = true;
+  entriesCache = [];
+  profile = null;
+  currentTab = 'meals';
+  afterSignInDone = false;
+  resetDiary();
+  $('diary-day').innerHTML = '';
+  $('plan-body').innerHTML = '';
   els.lightboxImg.removeAttribute('src');
   els.entriesList.innerHTML = '';
   revokeUrls();
@@ -340,6 +367,10 @@ async function renderLog() {
     toast('Could not load meals. Check your connection and reopen the app.', 4000);
     return;
   }
+
+  entriesCache = entries;
+  if (currentTab === 'diary') renderDiary();
+  if (currentTab === 'plan') renderPlan();
 
   const thumbUrls = await FoodAPI.signUrls(entries.map(e => e.thumbPath).filter(Boolean))
     .catch(() => new Map());
@@ -374,17 +405,6 @@ function dayTotals(entries) {
     for (const k of GOAL_KEYS) t[k] += Number(e.analysis[k]) || 0;
   }
   return t;
-}
-
-function bar(className, value, goal) {
-  const fill = el('div', `${className}-fill${value > goal ? ' over' : ''}`);
-  fill.style.width = `${Math.min(100, (value / goal) * 100)}%`;
-  const track = el('div', className, [fill]);
-  track.setAttribute('role', 'progressbar');
-  track.setAttribute('aria-valuemin', '0');
-  track.setAttribute('aria-valuemax', String(goal));
-  track.setAttribute('aria-valuenow', String(Math.round(value)));
-  return track;
 }
 
 // Day heading, calorie total + goal bar, macro row. Returns nodes.
@@ -440,7 +460,8 @@ function daySummary(day) {
 
 function sanitizeGoals(raw) {
   const out = {};
-  for (const k of GOAL_KEYS) {
+  // fiber_g comes from the goal calculator; it informs reviews and plans.
+  for (const k of [...GOAL_KEYS, 'fiber_g']) {
     const n = Math.round(Number(raw?.[k]));
     if (Number.isFinite(n) && n > 0) out[k] = n;
   }
@@ -452,6 +473,10 @@ els.goalsBtn.addEventListener('click', () => {
   els.goalsSheet.hidden = false;
 });
 $('goals-cancel').addEventListener('click', () => { els.goalsSheet.hidden = true; });
+$('goals-calc').addEventListener('click', () => {
+  els.goalsSheet.hidden = true;
+  openCalc();
+});
 els.goalsSheet.addEventListener('click', e => {
   if (e.target === els.goalsSheet) els.goalsSheet.hidden = true;
 });
@@ -462,6 +487,7 @@ els.goalsForm.addEventListener('submit', async e => {
   ));
   els.goalsSave.disabled = true;
   try {
+    if (goals.fiber_g) next.fiber_g = goals.fiber_g;
     goals = sanitizeGoals(await FoodAPI.saveGoals(next));
     els.goalsSheet.hidden = true;
     toast('Goals saved');
@@ -1092,6 +1118,62 @@ if ('serviceWorker' in navigator && isLocalHost && !swForced) {
   });
 }
 
+/* ---------- signed-in setup ---------- */
+
+function applyMetadata(meta) {
+  goals = sanitizeGoals(meta?.goals);
+  profile = meta?.profile || null;
+}
+
+// Keep the server's copy of this device's time zone current (the nightly
+// review runs at 11 PM there), and review yesterday if the nightly run
+// missed it.
+let afterSignInDone = false;
+async function afterSignIn() {
+  if (afterSignInDone || !session) return;
+  afterSignInDone = true;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (tz && session.user?.user_metadata?.tz !== tz) {
+    FoodAPI.saveTimeZone(tz).then(() => log.info('time zone saved:', tz))
+      .catch(err => log.warn('could not save time zone:', err.message));
+  }
+  const yesterday = addDays(localDayKey(), -1);
+  if (!entriesCache.some(e => localDayKey(e.timestamp) === yesterday)) return;
+  try {
+    const have = await FoodAPI.listReviews(yesterday, yesterday);
+    if (have.has(yesterday)) return;
+    log.info('catching up on review for', yesterday);
+    await FoodAPI.requestReview(yesterday, 'catchup');
+    if (currentTab === 'diary') renderDiary();
+  } catch (err) {
+    log.warn('catch-up review failed:', err.message);
+  }
+}
+
+initCalc({
+  getProfile: () => profile,
+  getGoals: () => goals,
+  onSaved(meta) {
+    applyMetadata(meta);
+    refreshPlanEditor();
+    renderLog();
+  },
+});
+
+initDiary({
+  getEntries: () => entriesCache,
+  getGoals: () => goals,
+  daySummary,
+  mealRow,
+});
+
+initPlanner({
+  getEntries: () => entriesCache,
+  getGoals: () => goals,
+  getProfile: () => profile,
+  openCalc,
+});
+
 /* ---------- init ---------- */
 
 async function init() {
@@ -1105,10 +1187,10 @@ async function init() {
   FoodAPI.onAuthChange(s => {
     const wasSignedIn = !!session;
     session = s;
-    goals = sanitizeGoals(s?.user?.user_metadata?.goals);
+    applyMetadata(s?.user?.user_metadata);
     if (s && !wasSignedIn) {
       showView('log');
-      renderLog();
+      renderLog().then(afterSignIn);
     } else if (!s) {
       resetSignedOutUI();
       showView('auth');
@@ -1116,9 +1198,9 @@ async function init() {
     }
   });
   if (session) {
-    goals = sanitizeGoals(session.user?.user_metadata?.goals);
+    applyMetadata(session.user?.user_metadata);
     showView('log');
-    renderLog();
+    renderLog().then(afterSignIn);
   } else {
     showView('auth');
     restoreAuthFormState();

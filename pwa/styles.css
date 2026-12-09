@@ -726,6 +726,259 @@ button { cursor: pointer; }
   text-align: center;
 }
 
+/* ---------- Tabs ---------- */
+.tabs {
+  position: sticky;
+  top: calc(60px + var(--safe-top));
+  z-index: 9;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 4px;
+  width: calc(100% - 2 * var(--gutter));
+  background: var(--wash);
+  border-radius: var(--r-md);
+}
+.tabs button {
+  min-height: 38px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--muted);
+}
+.tabs button.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+}
+
+.segmented.two { grid-template-columns: repeat(2, 1fr); }
+.segmented.three { grid-template-columns: repeat(3, 1fr); }
+
+.sheet-option span { display: flex; flex-direction: column; }
+.sheet-option small { font-size: var(--fs-xs); font-weight: 400; }
+.calc-link { margin-bottom: 4px; }
+
+.textarea { min-height: 0; resize: vertical; line-height: 1.4; }
+select.input { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 15px) 50%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 36px; }
+
+.link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  min-height: 32px;
+  color: var(--basil);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.primary-btn.wide, .secondary-btn.wide { width: 100%; }
+.primary-btn.wide { margin-top: 24px; }
+.secondary-btn.danger { color: var(--chili); }
+
+/* ---------- Diary ---------- */
+.calendar { padding-top: 12px; }
+.cal-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; }
+.cal-title {
+  text-align: center;
+  font-family: var(--display);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+.cal-head .icon-btn:disabled { opacity: .3; cursor: default; }
+.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-weekdays { margin: 8px 0 4px; text-align: center; font-size: var(--fs-xs); color: var(--muted); }
+.cal-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  aspect-ratio: 1 / 1.1;
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  padding: 2px 0;
+}
+.cal-cell.blank { background: none; }
+.cal-cell.empty { background: none; color: var(--muted); }
+.cal-cell:disabled { opacity: .35; cursor: default; }
+.cal-cell.today { border-color: var(--line); }
+.cal-cell.today .cal-num { color: var(--basil); font-weight: 800; }
+.cal-cell.selected { border-color: var(--basil); box-shadow: inset 0 0 0 1px var(--basil); }
+.cal-num { font-family: var(--display); font-size: var(--fs-md); font-weight: 600; line-height: 1; }
+.cal-kcal { font-size: 10px; color: var(--muted); line-height: 1.1; min-height: 11px; }
+
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+.dot.none { background: none; }
+.dot.good { background: var(--basil); }
+.dot.ok { background: var(--turmeric); }
+.dot.low { background: var(--chili); }
+.cal-legend { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); margin-top: 10px; }
+.cal-legend .dot { margin-left: 6px; }
+.cal-legend .dot:first-child { margin-left: 0; }
+
+.diary-day { border-top: 1px solid var(--line); margin-top: 16px; scroll-margin-top: calc(120px + var(--safe-top)); }
+.diary-none { margin-top: 16px; }
+
+/* Day review card */
+.review {
+  margin-top: 20px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.review-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+.review-empty .secondary-btn { margin-top: 10px; }
+.review-working::before {
+  content: "";
+  display: inline-block;
+  width: 8px; height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--turmeric);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.review-head { display: flex; align-items: center; gap: 14px; }
+.score {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 68px;
+  height: 68px;
+  padding-top: 14px;
+  border-radius: 50%;
+  font-family: var(--display);
+  background: var(--wash);
+}
+.score-num { font-size: 2.1rem; font-weight: 800; line-height: 1; letter-spacing: -.03em; }
+.score-of { font-size: var(--fs-sm); color: var(--muted); }
+.score.good { background: color-mix(in srgb, var(--basil) 16%, var(--surface)); color: var(--basil); }
+.score.ok { background: color-mix(in srgb, var(--turmeric) 20%, var(--surface)); }
+.score.low { background: var(--chili-wash); color: var(--chili); }
+.review-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.review-headline { font-size: var(--fs-md); font-weight: 700; line-height: 1.3; }
+.review-summary { margin-top: 12px; }
+.review-sub { font-size: var(--fs-sm); font-weight: 700; margin: 14px 0 4px; }
+.review-list { padding-left: 20px; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.review-list strong { font-weight: 700; }
+.review-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-xs);
+}
+.review-foot .text-btn { font-size: var(--fs-sm); padding: 0; }
+
+/* ---------- Goal calculator ---------- */
+#calc { z-index: 35; }
+.calc-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.calc-row label { display: block; }
+.calc-result {
+  margin-top: 28px;
+  padding: 18px 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.calc-result-title { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.calc-kcal { margin-top: 8px; display: flex; align-items: baseline; gap: 8px; }
+.calc-kcal .day-kcal { display: inline; }
+.calc-macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
+.calc-macro { display: flex; flex-direction: column; }
+.calc-macro-val { font-family: var(--display); font-size: var(--fs-lg); font-weight: 700; }
+.calc-fiber { margin-top: 12px; font-size: var(--fs-sm); }
+.calc-why { margin-top: 12px; padding-left: 18px; display: grid; gap: 4px; font-size: var(--fs-sm); color: var(--muted); }
+.calc-sources { margin-top: 12px; font-size: var(--fs-sm); }
+.calc-sources summary { cursor: pointer; font-weight: 600; color: var(--basil); min-height: 32px; display: flex; align-items: center; }
+.calc-sources p { margin-top: 6px; font-size: var(--fs-xs); line-height: 1.5; }
+
+/* ---------- Meal plan ---------- */
+.plan-empty { padding: 48px 0 0; display: flex; flex-direction: column; gap: 4px; max-width: 40ch; }
+.plan-empty .primary-btn { margin-top: 20px; }
+.plan-empty .secondary-btn { margin-top: 8px; min-height: 48px; font-size: var(--fs-md); }
+.plan-hint { margin-top: 12px; font-size: var(--fs-sm); }
+.plan-head { padding-top: 20px; }
+.plan-kicker, .plan-slot { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.plan-title { font-family: var(--display); font-size: var(--fs-xl); font-weight: 700; line-height: 1.1; letter-spacing: -.02em; }
+.plan-meta { font-size: var(--fs-sm); margin-top: 2px; }
+.plan-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 16px calc(-1 * var(--gutter)) 0;
+  padding: 2px var(--gutter);
+  scrollbar-width: none;
+}
+.plan-chip {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+}
+.plan-chip.active { background: var(--basil); color: var(--on-basil); border-color: var(--basil); }
+.chip-today { font-size: 9px; text-transform: uppercase; letter-spacing: .08em; line-height: 1; opacity: .8; }
+.plan-eaten { margin-top: 12px; font-size: var(--fs-sm); font-weight: 600; }
+.plan-day { padding-top: 16px; }
+.plan-meal { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.plan-meal-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.plan-meal-name { font-size: var(--fs-md); font-weight: 700; }
+.plan-meal-kcal strong { font-family: var(--display); font-size: var(--fs-lg); }
+.plan-items { list-style: none; margin-top: 6px; display: grid; gap: 2px; font-size: var(--fs-sm); }
+.plan-items li { display: flex; justify-content: space-between; gap: 12px; }
+.plan-item-kcal { flex-shrink: 0; }
+.plan-meal-macros { font-size: var(--fs-xs); margin-top: 4px; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.plan-actions .secondary-btn { margin-top: 0; }
+.plan-others { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 4px; }
+.plan-list { list-style: none; }
+.plan-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.plan-list-title { font-weight: 600; }
+.plan-list-meta { font-size: var(--fs-xs); }
+.plan-list-actions { display: flex; align-items: center; gap: 4px; }
+.plan-list-actions .secondary-btn { margin-top: 0; }
+.plan-basis {
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--wash);
+  font-size: var(--fs-sm);
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.plan-input-day { margin-top: 20px; }
+.plan-input-title { font-family: var(--display); font-size: var(--fs-lg); font-weight: 700; margin-top: 8px; }
+.plan-busy { display: grid; justify-items: center; gap: 8px; padding: 80px 16px; text-align: center; }
+.spinner {
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  border: 3px solid var(--wash);
+  border-top-color: var(--basil);
+  animation: spin .9s linear infinite;
+  margin-bottom: 8px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
 }
