@@ -165,6 +165,12 @@ export const FoodAPI = {
     });
   },
 
+  // Meals the user skipped, { 'YYYY-MM-DD': ['lunch', ...] }, in auth metadata.
+  async saveSkippedMeals(map) {
+    const { error } = await sb.auth.updateUser({ data: { skipped_meals: map } });
+    assertOk(error, 'saveSkippedMeals:');
+  },
+
   // Onboarding was finished or skipped; it isn't shown again.
   async markOnboarded() {
     const { data: res, error } = await sb.auth.updateUser({ data: { onboarded_at: new Date().toISOString() } });
@@ -206,26 +212,34 @@ export const FoodAPI = {
     });
   },
 
-  async createEntry(entry, imageBlob, thumbBlob) {
+  // Blobs are optional: an image-less entry (a copied or suggested meal) skips
+  // the uploads and stores null paths. entry.analysis, when given, is written
+  // with the row; otherwise the column default ({status:'pending'}) applies.
+  async createEntry(entry, imageBlob = null, thumbBlob = null) {
     const session = await this.getSession();
     if (!session) throw new Error('Not signed in');
     const uid = session.user.id;
-    const imagePath = `${uid}/${entry.id}.jpg`;
-    const thumbPath = `${uid}/${entry.id}-thumb.jpg`;
-    log.info(`createEntry ${entry.id.slice(0, 8)}… image=${Math.round(imageBlob.size / 1024)}KB thumb=${Math.round(thumbBlob.size / 1024)}KB`);
+    const hasImage = !!(imageBlob && thumbBlob);
+    const imagePath = hasImage ? `${uid}/${entry.id}.jpg` : null;
+    const thumbPath = hasImage ? `${uid}/${entry.id}-thumb.jpg` : null;
+    log.info(hasImage
+      ? `createEntry ${entry.id.slice(0, 8)}… image=${Math.round(imageBlob.size / 1024)}KB thumb=${Math.round(thumbBlob.size / 1024)}KB`
+      : `createEntry ${entry.id.slice(0, 8)}… (no image)`);
 
-    await log.time('upload images', async () => {
-      const opts = { contentType: 'image/jpeg', upsert: true };
-      const [up1, up2] = await Promise.all([
-        sb.storage.from(BUCKET).upload(imagePath, imageBlob, opts),
-        sb.storage.from(BUCKET).upload(thumbPath, thumbBlob, opts),
-      ]);
-      assertOk(up1.error, 'upload image:');
-      assertOk(up2.error, 'upload thumb:');
-    });
+    if (hasImage) {
+      await log.time('upload images', async () => {
+        const opts = { contentType: 'image/jpeg', upsert: true };
+        const [up1, up2] = await Promise.all([
+          sb.storage.from(BUCKET).upload(imagePath, imageBlob, opts),
+          sb.storage.from(BUCKET).upload(thumbPath, thumbBlob, opts),
+        ]);
+        assertOk(up1.error, 'upload image:');
+        assertOk(up2.error, 'upload thumb:');
+      });
+    }
 
     return log.time('insert entry row', async () => {
-      const { data, error } = await sb.from('entries').insert({
+      const row = {
         id: entry.id,
         eaten_at: new Date(entry.timestamp).toISOString(),
         meal: entry.meal,
@@ -234,11 +248,15 @@ export const FoodAPI = {
         barcodes: entry.barcodes || [],
         image_path: imagePath,
         thumb_path: thumbPath,
-      }).select().single();
+      };
+      if (entry.analysis) row.analysis = entry.analysis;
+      const { data, error } = await sb.from('entries').insert(row).select().single();
       if (error) {
         // Best-effort cleanup of orphaned uploads.
-        log.warn('insert failed, removing uploaded images');
-        sb.storage.from(BUCKET).remove([imagePath, thumbPath]).catch(() => {});
+        if (hasImage) {
+          log.warn('insert failed, removing uploaded images');
+          sb.storage.from(BUCKET).remove([imagePath, thumbPath]).catch(() => {});
+        }
         assertOk(error, 'insert entry:');
       }
       return rowToEntry(data);

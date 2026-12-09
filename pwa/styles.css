@@ -331,6 +331,8 @@ button { cursor: pointer; }
   overflow: hidden;
 }
 .meal-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.meal-photo-empty { display: grid; place-items: center; color: var(--muted, currentColor); cursor: default; }
+.meal-photo-empty .icon { width: 26px; height: 26px; opacity: .55; }
 
 .meal-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .meal-name { font-weight: 600; }

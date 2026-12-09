@@ -912,18 +912,24 @@ function mealRow(entry, thumbUrl) {
 
   const photo = el('button', 'meal-photo');
   photo.type = 'button';
-  photo.setAttribute('aria-label', 'View photo full size');
   if (thumbUrl) {
+    photo.setAttribute('aria-label', 'View photo full size');
     const img = el('img');
     img.src = thumbUrl;
     img.alt = '';
     img.loading = 'lazy';
     photo.appendChild(img);
+    photo.addEventListener('click', e => {
+      e.stopPropagation();
+      openLightbox(entry.imagePath);
+    });
+  } else {
+    // No photo (a copied or suggested meal): a placeholder, and the tap opens the editor.
+    photo.classList.add('meal-photo-empty');
+    photo.tabIndex = -1;
+    photo.setAttribute('aria-hidden', 'true');
+    photo.appendChild(icon('i-list'));
   }
-  photo.addEventListener('click', e => {
-    e.stopPropagation();
-    openLightbox(entry.imagePath);
-  });
 
   const body = el('div', 'meal-body', [el('div', 'meal-name', MEAL_LABEL[entry.meal] || entry.meal)]);
   if (entry.tags.length) body.appendChild(el('div', 'meal-tags', entry.tags.join(', ')));
@@ -1012,13 +1018,18 @@ els.galleryInput.addEventListener('change', () => onFilePicked(els.galleryInput)
 
 /* ---------- editor ---------- */
 
-async function openEditor(mode, entry, blobs) {
+// opts: { imageBlob, thumbBlob } for a photo, or { prefill: { meal, analysis, tags } }
+// for a photo-less new entry (a copied or suggested meal; never analysed).
+async function openEditor(mode, entry, opts = {}) {
   const now = Date.now();
+  const prefill = opts.prefill;
   draft = mode === 'new'
     ? {
         mode, id: crypto.randomUUID(),
-        imageBlob: blobs.imageBlob, thumbBlob: blobs.thumbBlob,
-        tags: [], barcodes: [], meal: guessMeal(), timestamp: now, note: '',
+        imageBlob: opts.imageBlob, thumbBlob: opts.thumbBlob,
+        tags: prefill?.tags ? [...prefill.tags] : [], barcodes: [],
+        meal: prefill?.meal || guessMeal(), timestamp: now, note: '',
+        ...(prefill?.analysis ? { analysis: structuredClone(prefill.analysis) } : {}),
       }
     : { mode, ...structuredClone(entry), existing: entry };
 
@@ -1034,7 +1045,7 @@ async function openEditor(mode, entry, blobs) {
   els.barcodeInput.value = '';
   els.barcodeInput.hidden = true;
   renderBarcodes();
-  setPreview(mode === 'new' ? blobUrl(draft.imageBlob) : '');
+  setPreview(mode === 'new' && draft.imageBlob ? blobUrl(draft.imageBlob) : '');
   renderAiBox();
   els.editor.hidden = false;
 
@@ -1062,15 +1073,18 @@ function setPreview(url) {
   if (center) setFlowerPhoto(center, url);
 }
 
+// A photo-less draft (copied or suggested meal) is never sent to /api/analyze.
+function hasImage(d) { return !!(d?.imageBlob || d?.imagePath); }
+
 function renderAiBox() {
   const a = draft?.analysis;
   const busy = a?.status === 'analyzing' || analyzing.has(draft?.id);
-  els.analyzeBtn.hidden = draft?.mode === 'new' || busy;
+  els.analyzeBtn.hidden = draft?.mode === 'new' || busy || !hasImage(draft);
   els.analyzeBtn.textContent = a?.status === 'done' ? 'Estimate again' : 'Estimate calories';
   els.aiFoods.hidden = true;
   els.aiSummary.innerHTML = '';
   $('ai-box').querySelector('.flower')?.remove();
-  if (draft?.mode === 'new') {
+  if (draft?.mode === 'new' && !draft.analysis) {
     els.aiSummary.textContent = 'Calories and macros are estimated from the photo after you save.';
     return;
   }
@@ -1433,8 +1447,10 @@ els.editorSave.addEventListener('click', async () => {
   };
   const isNew = draft.mode === 'new';
   const { imageBlob, thumbBlob } = draft;
+  const photo = hasImage(draft);
+  if (isNew && !photo && draft.analysis) record.analysis = draft.analysis;
   const editedAnalysis = draft.analysisDirty ? draft.analysis : null;
-  const reestimate = draft.mode !== 'new' && draft.barcodesChanged;
+  const reestimate = draft.mode !== 'new' && draft.barcodesChanged && hasImage(draft);
   els.editorSave.disabled = true;
   els.editorSave.textContent = 'Saving…';
   try {
@@ -1449,13 +1465,13 @@ els.editorSave.addEventListener('click', async () => {
       }
     }
     if (draft?.id === record.id) closeEditor();
-    toast(isNew || reestimate ? 'Meal saved. Estimating calories…' : 'Meal saved');
+    toast((isNew && photo) || reestimate ? 'Meal saved. Estimating calories…' : 'Meal saved');
     if (isNew) {
       const day = localDayKey(record.timestamp);
       if (entriesCache.filter(e => localDayKey(e.timestamp) === day).length < 4) xpFloat(els.addBtn, 10);
     }
     // fire-and-forget; card updates when done
-    if (isNew || reestimate) runAnalysis(record.id);
+    if ((isNew && photo) || reestimate) runAnalysis(record.id);
     await refresh();
   } catch (err) {
     log.error(err);
@@ -1481,6 +1497,32 @@ els.editorDelete.addEventListener('click', async () => {
   }
 });
 
+/* ---------- image-less copies ---------- */
+
+// Analysis for a copy of a logged meal: same foods and macros, marked as a copy.
+export function copyAnalysis(source, kind = 'copy') {
+  return { ...source.analysis, status: 'done', model: kind, analyzed_at: new Date().toISOString(), copied_from: source.id };
+}
+
+// Analysis for an AI meal idea { name, items[] }: totals summed from its items.
+export function ideaAnalysis(meal) {
+  return {
+    status: 'done', model: 'suggestion', foods: meal.items, ...sumFoods(meal.items),
+    confidence: 'medium', analyzed_at: new Date().toISOString(),
+  };
+}
+
+// Log a photo-less meal now. meal is a slot ('breakfast' ...).
+export async function logCopy({ meal, analysis, tags = [], note = '' }) {
+  const entry = await FoodAPI.createEntry(
+    { id: crypto.randomUUID(), timestamp: Date.now(), meal, tags, note, barcodes: [], analysis },
+    null, null,
+  );
+  await refresh();
+  toast('Logged');
+  return entry;
+}
+
 /* ---------- export ---------- */
 
 els.exportBtn.addEventListener('click', async () => {
@@ -1496,9 +1538,11 @@ els.exportBtn.addEventListener('click', async () => {
   const out = [];
   for (const e of entries) {
     let image = null;
-    try {
-      image = await blobToDataUrl(await FoodAPI.downloadImage(e.imagePath));
-    } catch { /* image missing — export metadata anyway */ }
+    if (e.imagePath) {
+      try {
+        image = await blobToDataUrl(await FoodAPI.downloadImage(e.imagePath));
+      } catch { /* image missing — export metadata anyway */ }
+    }
     out.push({
       id: e.id,
       timestamp: new Date(e.timestamp).toISOString(),
