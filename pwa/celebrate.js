@@ -155,7 +155,9 @@ function content(kind, data) {
     default: // reset
       return {
         cls: 'ov-reset', art: el('div', 'ov-flame cold', [flameArt('ov-flame-icon')]),
-        nodes: [el('h2', 'ov-title', 'Streak reset'), el('p', 'ov-sub', "Today's a fresh start. Hit your goals and the flame comes back tomorrow.")],
+        nodes: data.to > 0
+          ? [el('h2', 'ov-title', `Your streak is now ${data.to}`), el('p', 'ov-sub', 'An edited meal changed an earlier day. Keep hitting your goals to build it back up.')]
+          : [el('h2', 'ov-title', 'Streak reset'), el('p', 'ov-sub', "Today's a fresh start. Hit your goals and the flame comes back tomorrow.")],
         confetti: false,
       };
   }

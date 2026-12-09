@@ -267,3 +267,24 @@ test('mergeSeen prefers the most recently written copy', () => {
   assert.equal(mergeSeen(a, b), b);
   assert.equal(mergeSeen(null, null), null);
 });
+
+test('a pending meal on a recent day is not a streak loss, and resolving it is not a new gain', () => {
+  const hits = daysOf('2026-12-14', 6); // 12-14..12-19: streak 6
+  const seen = celebrationsDue(replay(hits, H, NOW), null).nextSeen;
+  assert.equal(seen.streak, 6);
+  const pending = [...hits, meal('2026-12-19', 20, { status: 'pending' })];
+  const r = replay(pending, H, NOW);
+  assert.equal(r.streak, 5);
+  assert.equal(r.streakHigh, 6);
+  const due = celebrationsDue(r, seen);
+  assert.equal(due.streakLost, false);
+  assert.equal(due.nextSeen.streak, 6);
+  const resolved = [...hits, meal('2026-12-19', 20, done(0))];
+  assert.equal(celebrationsDue(replay(resolved, H, NOW), due.nextSeen).streakGain, null);
+});
+
+test('a partial streak drop reports the new streak', () => {
+  const due = celebrationsDue({ streak: 3, streakHigh: 3, level: 2, badges: new Set() }, { streak: 10, level: 2, badges: [], at: 1 });
+  assert.equal(due.streakLost, true);
+  assert.equal(due.streakNow, 3);
+});

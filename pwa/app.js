@@ -430,10 +430,18 @@ function renderHeader(prevStatus) {
   streak.classList.toggle('pending', r.today.status === 'on_track');
   streak.title = r.today.status === 'on_track'
     ? `${r.streak}-day streak · on track for ${r.streak + 1}` : `${r.streak}-day streak`;
-  $('hdr-level').querySelector('.n').textContent = String(r.level);
-  $('hdr-level').title = `Level ${r.level} · ${fmt(r.xp)} XP`;
-  if (prevStatus && prevStatus !== r.today.status) streak.classList.add('pop');
-  streak.addEventListener('animationend', () => streak.classList.remove('pop'), { once: true });
+  const level = shownLevel();
+  $('hdr-level').querySelector('.n').textContent = String(level);
+  $('hdr-level').title = `Level ${level} · ${fmt(r.xp)} XP`;
+  if (prevStatus && prevStatus !== r.today.status) {
+    streak.classList.add('pop');
+    streak.addEventListener('animationend', () => streak.classList.remove('pop'), { once: true });
+  }
+}
+
+// A level already celebrated stays, even if an edited meal lowers XP.
+function shownLevel() {
+  return Math.max(lastReplay?.level || 1, readSeen()?.level || 1);
 }
 
 function renderTodayTab() {
@@ -451,7 +459,14 @@ function renderTodayTab() {
 
 function renderProgressTab() {
   if (!lastReplay) return;
-  renderProgress($('progress-body'), { r: lastReplay, seen: readSeen(), entries: entriesCache });
+  renderProgress($('progress-body'), { r: { ...lastReplay, level: shownLevel() }, seen: readSeen(), entries: entriesCache });
+}
+
+// Goal history with today's goals set. If entries never loaded (offline
+// start), load them first so the migration isn't lost.
+async function goalHistoryWith(next) {
+  if (!lastReplay) await refresh();
+  return upsertGoalHistory(goalHistory, localDayKey(), next);
 }
 
 /* ---------- celebrations ---------- */
@@ -483,7 +498,7 @@ async function checkCelebrations() {
       return;
     }
     if (due.streakGain) await queueOverlay('streak', { ...due.streakGain, freezes: lastReplay.freezes });
-    else if (due.streakLost) await queueOverlay('reset', {});
+    else if (due.streakLost) await queueOverlay('reset', { to: due.streakNow });
     for (const level of due.levelUps) await queueOverlay('level', { level });
     for (const id of due.newBadges) {
       const b = BADGES.find(x => x.id === id);
@@ -605,7 +620,7 @@ els.goalsForm.addEventListener('submit', async e => {
   els.goalsSave.disabled = true;
   try {
     if (goals.fiber_g) next.fiber_g = goals.fiber_g;
-    const history = upsertGoalHistory(goalHistory, localDayKey(), next);
+    const history = await goalHistoryWith(next);
     goals = sanitizeGoals(await FoodAPI.saveGoals(next, history));
     goalHistory = history;
     els.goalsSheet.hidden = true;
@@ -1281,7 +1296,7 @@ async function afterSignIn() {
 initCalc({
   getProfile: () => profile,
   getGoals: () => goals,
-  goalHistoryWith: next => upsertGoalHistory(goalHistory, localDayKey(), next),
+  goalHistoryWith,
   onSaved(meta) {
     applyMetadata(meta);
     refreshPlanEditor();

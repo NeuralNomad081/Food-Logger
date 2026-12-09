@@ -140,7 +140,9 @@ export function replay(entries, history, now) {
   const firstKey = history?.length ? history[0].from : null;
   for (const k of byDay.keys()) if (k < todayKey && (!firstKey || k < firstKey)) days.set(k, 'before');
 
-  let streak = 0, best = 0, freezes = 0, proteinRun = 0, comebackDue = false;
+  // streakHigh: the streak if every still-open (unresolved) day turns out a
+  // hit, so a meal awaiting its estimate isn't mistaken for a lost streak.
+  let streak = 0, streakHigh = 0, best = 0, freezes = 0, proteinRun = 0, comebackDue = false;
   for (let key = firstKey; key && key < todayKey; key = addDays(key, 1)) {
     const { verdict, proteinMet } = judgeDay(byDay.get(key) || [], goalsForDay(history, key), {
       resolveNow: todayKey > addDays(key, UNRESOLVED_DAYS),
@@ -148,6 +150,7 @@ export function replay(entries, history, now) {
     let state = verdict;
     if (verdict === 'hit') {
       streak++;
+      streakHigh++;
       best = Math.max(best, streak);
       xp += XP_HIT + Math.min(XP_STREAK_CAP, XP_STREAK_STEP * streak);
       if (streak % 7 === 0) freezes = Math.min(MAX_FREEZES, freezes + 1);
@@ -162,7 +165,10 @@ export function replay(entries, history, now) {
       } else {
         comebackDue = streak > 0;
         streak = 0;
+        streakHigh = 0;
       }
+    } else if (verdict === 'unresolved') {
+      streakHigh++;
     }
     proteinRun = (verdict === 'hit' || verdict === 'miss') && proteinMet === true ? proteinRun + 1 : 0;
     if (proteinRun >= 7) badges.add('protein_pro');
@@ -174,7 +180,7 @@ export function replay(entries, history, now) {
   days.set(todayKey, 'today');
   const lv = levelForXp(xp);
   return {
-    streak, best, freezes, days, firstKey,
+    streak, streakHigh, best, freezes, days, firstKey,
     today: { key: todayKey, status: todayStatus(todayEntries, todayGoals), totals: dayTotals(todayEntries), goals: todayGoals },
     xp, level: lv.level, levelInto: lv.into, levelNeeded: lv.needed,
     badges, mealsLogged: entries.length,
@@ -196,14 +202,19 @@ export function celebrationsDue(r, seen, now = Date.now()) {
   const levelUps = [];
   for (let l = seen.level + 1; l <= r.level; l++) levelUps.push(l);
   const newBadges = derived.filter(b => !seen.badges.includes(b));
+  // A dip that open days could still fill is not a loss: keep the seen
+  // streak so resolving them isn't celebrated a second time.
+  const streakLost = (r.streakHigh ?? r.streak) < seen.streak;
+  const held = r.streak < seen.streak && !streakLost;
   return {
     firstRun: false,
     streakGain: r.streak > seen.streak ? { from: seen.streak, to: r.streak } : null,
-    streakLost: r.streak < seen.streak,
+    streakLost,
+    streakNow: r.streak,
     levelUps,
     newBadges,
     nextSeen: {
-      streak: r.streak,
+      streak: held ? seen.streak : r.streak,
       level: Math.max(seen.level, r.level),
       badges: [...seen.badges, ...newBadges],
       at: now,
