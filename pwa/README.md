@@ -90,7 +90,8 @@ Browser (PWA)
        brand → OFF India, Indian dish → INDB, else USDA/IFCT; AI estimate
        if nothing matches) → per-100 g × grams → writes entries.analysis
  ├── POST /api/review   — AI review of one local day → day_reviews
- ├── POST /api/plan     — AI meal plan: generate from goals, or estimate a typed plan
+ ├── POST /api/plan     — AI meal plan: generate from goals, or estimate a typed plan, or
+ │                        suggest ideas for one meal ({action:'suggest', slot, budget, avoid?, count?} → {ideas})
  ├── POST /api/hevy     — last week's Hevy workouts, summarized; only for HEVY_ALLOWED_EMAIL;
  │                        also syncs Hevy into activity_days
  └── nightly-review     — private function on a Vercel Schedule (hourly);
@@ -109,7 +110,8 @@ Browser (PWA)
 - **Day review**: at 11 PM local time (from `user_metadata.tz`, saved by the app on sign-in) the `nightly-review` schedule scores the day 1–10 with AI, against the goals, profile and active meal plan. Improvements are listed only when the score is below 8. On Hobby a run can start up to 15 minutes late. If a night is missed, the app reviews yesterday when it next opens; "Review my day so far" runs one any time. Schedules are active in production only.
 - **Meal plans** ([planner.js](planner.js), [plans.js](plans.js)): "Create with AI" builds 1, 3 or 7 days for the goals and diet; "Write my own" turns typed meals into portions and macros. One plan is active at a time (`activate_meal_plan`); a 7-day plan maps to weekdays.
 - **Hevy workouts** ([api/hevy.js](api/hevy.js), [api/_hevy.js](api/_hevy.js)): a Training card on Today lists the last 7 days of workouts (duration, working sets, volume; today's workout shows each exercise's best set). It is wired to a single account: `HEVY_API_KEY` is that person's key, and the function answers `{enabled:false}` to anyone whose email isn't `HEVY_ALLOWED_EMAIL`, so the card never shows for them. Nothing is stored; workouts are fetched live (at most every 5 minutes per open app).
-- **Training-day targets and cheat days** ([activity.js](activity.js), pure and tested in `tests/activity.test.mjs`; full design in [the spec](../docs/superpowers/specs/2026-12-09-activity-targets-cheat-days-design.md)): on a training day the calorie target shifts up for the usual sessions and 50 % of the burn beyond them is earned back. Extra training fills a **cheat bank**; a **cheat-day token** is earned per 10 hit days and per strong week (max 3) and is spent on today or tomorrow, paid for by the bank. Tokens and the bank are shown on Progress. Accounts without Hevy rows see no change.
+- **Flat target, workouts and cheat days** ([activity.js](activity.js), pure and tested in `tests/activity.test.mjs`; original design in [the spec](../docs/superpowers/specs/2026-12-09-activity-targets-cheat-days-design.md)): the daily calorie target stays flat. Workout burn no longer raises it; it fills the **cheat bank** instead. A **cheat-day token** is earned per 10 hit days and per strong week (max 3) and is spent on today or tomorrow, paid for by the bank. Tokens and the bank are shown on Progress. `user_metadata.flat_from` (day key) is when flat targets began, and `flat_prompt_seen` records that the one-time explainer was shown. Accounts with Hevy data get movement-only labels and a "Workouts per week" field; accounts without Hevy rows see no change.
+- **Meal budgets and suggestions** ([budgets.js](budgets.js), [habits.js](habits.js), both pure and tested; [suggest.js](suggest.js) is server-only, used by `/api/plan`): Today shows a burn arc, a calorie budget per main meal from what is left, a **Skipped** chip (`user_metadata.skipped_meals`, `{ [dayKey]: slot[] }`) and ghost meals for habitual meals that come due. "What should I eat?" lists past meals that fit the slot (ranked from learned habits) plus AI ideas from `/api/plan` `suggest`; logging one creates a photo-less entry (`analysis.model` `copy` or `suggestion`). Pinned ideas live in `localStorage['foodlog.pinned']`. AI meal plans are fitted to the calorie target (`fitDayToTarget` in [plans.js](plans.js), one retry; a day still off carries `off`).
 - Export button downloads full JSON (metadata + images as data URLs).
 - Service worker caches app shell only — data always live. Bump `CACHE_VERSION` in [`sw.js`](sw.js) when shell files change.
 
@@ -125,7 +127,7 @@ Browser (PWA)
 | `note` | text | free text |
 | `image_path` / `thumb_path` | text | `<user_id>/<id>.jpg` in `meals` bucket |
 | `barcodes` | text[] | up to 5 packaged-product barcodes, looked up on Open Food Facts |
-| `analysis` | jsonb | `{status}` → `{status:'done', calories, protein_g, carbs_g, fat_g, foods[], confidence, model, analyzed_at, edited_at?}`. Each food: `name, quantity, grams, calories, protein_g, carbs_g, fat_g, per100, source, food_id, matched_name`. Older entries have foods without `per100`/`grams` and render read-only. |
+| `analysis` | jsonb | `{status}` → `{status:'done', calories, protein_g, carbs_g, fat_g, foods[], confidence, model, analyzed_at, edited_at?, copied_from?}`. `model` is the vision model for photos, `'copy'` (a past meal logged again, with `copied_from` = source entry id) or `'suggestion'` (an AI idea logged without a photo); both have no `image_path`. Each food: `name, quantity, grams, calories, protein_g, carbs_g, fat_g, per100, source, food_id, matched_name`. Older entries have foods without `per100`/`grams` and render read-only. |
 
 ## Activity days (`public.activity_days`)
 

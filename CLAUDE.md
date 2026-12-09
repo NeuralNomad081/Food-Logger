@@ -34,6 +34,6 @@ Food Logger: mobile-first PWA. The user snaps a meal photo and tags it, and a Gr
 cd pwa && npm install && npx vercel dev   # static app + /api/analyze on localhost:3000
 ```
 
-`npx serve pwa` works for everything except `/api/analyze`. Pure modules (`game.js`, `activity.js`, `nutrition.js`, `api/_hevy.js`, the importers) have tests: `node --test tests/`. There is no linter or CI. To verify a change, run the app in a browser and exercise the flow you touched: sign in, add an entry, wait for the analysis, edit, delete, export.
+`npx serve pwa` works for everything except `/api/analyze`. Pure modules (`game.js`, `activity.js`, `nutrition.js`, `plans.js`, `budgets.js`, `habits.js`, `suggest.js`, `api/_hevy.js`, the importers) have tests: `node --test tests/`. There is no linter or CI. To verify a change, run the app in a browser and exercise the flow you touched: sign in, add an entry, wait for the analysis, edit, delete, export.
 
 Deploy: `cd pwa && vercel --prod`.
