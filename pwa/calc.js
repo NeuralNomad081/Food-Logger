@@ -124,7 +124,7 @@ async function save() {
   };
   $('calc-save').disabled = true;
   try {
-    const meta = await FoodAPI.saveProfile({ ...p, updated_at: new Date().toISOString() }, goals);
+    const meta = await FoodAPI.saveProfile({ ...p, updated_at: new Date().toISOString() }, goals, ctx.goalHistoryWith?.(goals));
     log.info('profile + goals saved', goals);
     closeCalc();
     toast('Goals updated');

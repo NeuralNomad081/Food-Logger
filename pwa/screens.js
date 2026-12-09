@@ -1,0 +1,363 @@
+/*
+ * Today and Progress screens, plus the widgets they share with the rest of
+ * the app (calorie gauge, macro bars, week strip, streak flame).
+ * Renderers take data and return or fill nodes; app.js owns loading.
+ */
+import { el, fmt, localDayKey, addDays, dateFromKey } from './ui.js';
+import { BADGES, dayTotals } from './game.js';
+import { foodShares } from './nutrition.js';
+import { countUp, reducedMotion } from './celebrate.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+function svg(tag, attrs = {}, children = []) {
+  const n = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  n.append(...children);
+  return n;
+}
+
+export function icon(id, cls = 'icon') {
+  return svg('svg', { class: cls, 'aria-hidden': 'true' }, [svg('use', { href: `#${id}` })]);
+}
+
+// Animate a value in on the next frame so CSS transitions run from the start state.
+function later(fn) {
+  if (reducedMotion()) fn();
+  else requestAnimationFrame(() => requestAnimationFrame(fn));
+}
+
+/* ---------- widgets ---------- */
+
+// 240° arc, calories eaten against the goal; the number counts what's left.
+export function gauge(eaten, goal) {
+  const pct = goal ? Math.min(100, (eaten / goal) * 100) : 0;
+  const over = goal && eaten > goal * 1.1;
+  const arc = 'M30.7 140 A80 80 0 1 1 169.3 140';
+  const fill = svg('path', { d: arc, class: `gauge-fill${over ? ' over' : ''}`, pathLength: '100', 'stroke-dasharray': '0 100' });
+  const art = svg('svg', { viewBox: '0 0 200 160', class: 'gauge-art', 'aria-hidden': 'true' }, [
+    svg('defs', {}, [svg('linearGradient', { id: 'gauge-grad', x1: '0', x2: '1', y1: '0', y2: '0' }, [
+      svg('stop', { offset: '0', 'stop-color': 'var(--turmeric)' }),
+      svg('stop', { offset: '1', 'stop-color': 'var(--flame)' }),
+    ])]),
+    svg('path', { d: arc, class: 'gauge-track', pathLength: '100' }),
+    fill,
+  ]);
+  later(() => fill.setAttribute('stroke-dasharray', `${pct} 100`));
+
+  const left = Math.round(goal - eaten);
+  const num = el('span', 'gauge-num', '0');
+  countUp(num, 0, Math.abs(left));
+  const center = el('div', 'gauge-center', [
+    icon('i-flame', 'icon gauge-flame'),
+    num,
+    el('span', 'gauge-label', left >= 0 ? 'kcal left' : 'kcal over'),
+  ]);
+  const wrap = el('div', 'gauge', [art, center]);
+  wrap.setAttribute('role', 'img');
+  wrap.setAttribute('aria-label', `${fmt(eaten)} of ${fmt(goal)} kcal eaten, ${fmt(Math.abs(left))} ${left >= 0 ? 'left' : 'over'}`);
+  return wrap;
+}
+
+const MACROS = [['protein_g', 'Protein', 'protein'], ['carbs_g', 'Carbs', 'carbs'], ['fat_g', 'Fat', 'fat']];
+
+export function macroBars(totals, goals) {
+  return el('div', 'macro-bars', MACROS.map(([k, name, cls]) => {
+    const goal = goals?.[k];
+    const val = totals[k] || 0;
+    const fill = el('div', 'mbar-fill');
+    const track = el('div', `mbar ${cls}`, [fill]);
+    if (goal) {
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-label', `${name} against daily goal`);
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', String(goal));
+      track.setAttribute('aria-valuenow', String(Math.round(val)));
+      if (val * 10 > goal * 11 && k !== 'protein_g') track.classList.add('over');
+      later(() => { fill.style.width = `${Math.min(100, (val / goal) * 100)}%`; });
+    }
+    return el('div', 'mbar-item', [
+      el('span', 'mbar-name', name),
+      track,
+      el('span', 'mbar-val', [el('strong', null, fmt(val)), goal ? el('span', 'muted', `/${fmt(goal)}g`) : el('span', 'muted', 'g')]),
+    ]);
+  }));
+}
+
+const STATE_LABEL = {
+  hit: 'goals hit', frozen: 'streak freeze used', miss: 'goals missed', unresolved: 'a meal needs fixing',
+  paused: 'no calorie goal', before: 'before goals', today: 'today',
+};
+
+// The last 7 days ending today, each showing its streak state.
+export function weekStrip(r) {
+  const today = r.today.key;
+  const cells = [];
+  for (let i = 6; i >= 0; i--) {
+    const key = addDays(today, -i);
+    const state = r.days.get(key) || (r.firstKey && key >= r.firstKey ? 'miss' : 'none');
+    const d = dateFromKey(key);
+    let mark;
+    if (state === 'hit') mark = icon('i-flame', 'icon wk-icon');
+    else if (state === 'frozen') mark = icon('i-ice', 'icon wk-icon');
+    else if (state === 'today' && r.today.status === 'on_track') mark = icon('i-flame', 'icon wk-icon');
+    else mark = el('span', 'wk-dot');
+    const cell = el('li', `wk wk-${state}${state === 'today' ? ` wk-${r.today.status}` : ''}`, [
+      el('span', 'wk-day', d.toLocaleDateString(undefined, { weekday: 'narrow' })),
+      el('span', 'wk-mark', [mark]),
+      el('span', 'wk-num', String(d.getDate())),
+    ]);
+    cell.setAttribute('aria-label', `${d.toLocaleDateString(undefined, { weekday: 'long' })}: ${STATE_LABEL[state] || 'nothing logged'}`);
+    cells.push(cell);
+  }
+  return el('ol', 'week-strip', cells);
+}
+
+const STATUS = {
+  on_track: ['On track', 'i-check'],
+  over: ['Over goal', 'i-flame'],
+  under: ['Under goal', 'i-target'],
+  needs_fix: ['Fix a meal', 'i-pencil'],
+};
+
+export function statusChip(status) {
+  const [label, ic] = STATUS[status] || ['', 'i-target'];
+  const chip = el('span', `status-chip st-${status}`, [icon(ic), el('span', null, label)]);
+  chip.dataset.status = status;
+  return chip;
+}
+
+function freezeChips(n) {
+  return el('span', 'freezes', [0, 1].map(i => {
+    const c = el('span', `freeze${i < n ? ' have' : ''}`, [icon('i-ice')]);
+    c.title = i < n ? 'Streak freeze ready' : 'Earn a freeze every 7 days';
+    return c;
+  }));
+}
+
+/* ---------- Today ---------- */
+
+function greeting(now = new Date()) {
+  const h = now.getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+function streakCard(r) {
+  const s = r.today.status;
+  let line;
+  if (s === 'on_track') line = `You're on track. Keep it up and you'll wake up to a ${r.streak + 1}-day streak.`;
+  else if (s === 'over') line = r.freezes ? 'Over today. A streak freeze will cover it.' : 'Over today. Tomorrow is a fresh start.';
+  else if (s === 'needs_fix') line = 'A meal still needs an estimate before today can count.';
+  else line = `Hit your goals today to make it ${r.streak + 1}.`;
+  return el('section', `card streak-card${r.streak ? '' : ' cold'}`, [
+    el('div', 'streak-flame', [icon('i-flame', 'icon big-flame'), el('span', 'streak-num', String(r.streak))]),
+    el('div', 'streak-text', [
+      el('p', 'streak-title', r.streak === 1 ? '1-day streak' : `${r.streak}-day streak`),
+      el('p', 'muted', line),
+    ]),
+    freezeChips(r.freezes),
+  ]);
+}
+
+export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal }) {
+  const now = new Date();
+  const nodes = [
+    el('header', 'today-head', [
+      el('p', 'today-hello', greeting(now)),
+      el('h2', 'today-date', now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })),
+    ]),
+    weekStrip(r),
+  ];
+
+  const g = r.today.goals;
+  const t = r.today.totals;
+  if (!g?.calories) {
+    const btn = el('button', 'primary-btn', 'Set goals');
+    btn.type = 'button';
+    btn.addEventListener('click', openGoals);
+    nodes.push(el('section', 'card setup-card', [
+      icon('i-flame', 'icon big-flame'),
+      el('h3', 'card-title', 'Set a calorie goal to start your streak'),
+      el('p', 'muted', 'Each day you eat within your goals adds a flame. Miss a day and the streak resets, unless you have a freeze.'),
+      btn,
+    ]));
+  } else {
+    nodes.push(el('section', 'card gauge-card', [
+      el('div', 'gauge-head', [el('h3', 'card-title', 'Calories'), statusChip(r.today.status)]),
+      gauge(t.calories, g.calories),
+      el('p', 'gauge-sub muted', `${fmt(t.calories)} eaten of ${fmt(g.calories)} kcal`),
+      macroBars(t, g),
+    ]));
+    nodes.push(streakCard(r));
+  }
+
+  const list = el('ol', 'meals');
+  for (const e of [...entries].reverse()) list.appendChild(mealRow(e, thumbUrls.get(e.thumbPath)));
+  const head = el('div', 'section-head', [
+    el('h3', 'section-title', "Today's meals"),
+    entries.length ? el('span', 'muted', `${entries.length} logged · ${fmt(t.calories)} kcal`) : null,
+  ]);
+  nodes.push(head);
+  if (entries.length) {
+    nodes.push(list);
+  } else {
+    const b = el('button', 'secondary-btn', [icon('i-camera'), el('span', null, 'Log your first meal')]);
+    b.type = 'button';
+    b.addEventListener('click', logMeal);
+    nodes.push(el('div', 'card empty-card', [
+      el('p', 'muted', 'Snap a photo of your next meal. Calories and macros are estimated after you save it.'),
+      b,
+    ]));
+  }
+  root.replaceChildren(...nodes);
+  stagger(root);
+}
+
+/* ---------- Progress ---------- */
+
+export function badgeTile(b, earned) {
+  const t = el('li', `badge${earned ? ' earned' : ''}`, [
+    el('span', 'badge-art', [icon(b.icon)]),
+    el('span', 'badge-name', b.name),
+    el('span', 'badge-desc', b.desc),
+  ]);
+  t.setAttribute('aria-label', `${b.name}: ${b.desc}${earned ? ', earned' : ', locked'}`);
+  return t;
+}
+
+export function renderProgress(root, { r, seen, entries }) {
+  const earned = new Set([...r.badges, ...(seen?.badges || [])]);
+
+  const hero = el('section', 'card progress-hero', [
+    el('div', 'hero-flame', [icon('i-flame', 'icon hero-flame-icon')]),
+    el('div', 'hero-num', [el('span', 'hero-count', '0'), el('span', 'hero-label', 'day streak')]),
+    el('div', 'hero-stats', [
+      el('span', null, [el('strong', null, String(r.best)), el('span', 'muted', ' best')]),
+      el('span', null, [freezeChips(r.freezes), el('span', 'muted', ` ${r.freezes} of 2 freezes`)]),
+    ]),
+    weekStrip(r),
+  ]);
+  countUp(hero.querySelector('.hero-count'), 0, r.streak);
+
+  const lvFill = el('div', 'xp-fill');
+  later(() => { lvFill.style.width = `${(r.levelInto / r.levelNeeded) * 100}%`; });
+  const level = el('section', 'card level-card', [
+    el('div', 'level-badge', [icon('i-star'), el('span', null, String(r.level))]),
+    el('div', 'level-body', [
+      el('p', 'card-title', `Level ${r.level}`),
+      el('div', 'xp-bar', [lvFill]),
+      el('p', 'muted', `${fmt(r.levelInto)} / ${fmt(r.levelNeeded)} XP to level ${r.level + 1} · ${fmt(r.xp)} XP total`),
+    ]),
+  ]);
+
+  // Last 7 finished days.
+  const today = r.today.key;
+  let hits = 0, kcal = 0, logged = 0;
+  const byDay = new Map();
+  for (const e of entries) {
+    const k = localDayKey(e.timestamp);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(e);
+  }
+  for (let i = 1; i <= 7; i++) {
+    const k = addDays(today, -i);
+    if (r.days.get(k) === 'hit') hits++;
+    const list = byDay.get(k);
+    if (list) { kcal += dayTotals(list).calories; logged++; }
+  }
+  const week = el('section', 'card week-card', [
+    el('p', 'card-title', 'Last 7 days'),
+    el('div', 'week-stats', [
+      el('div', 'stat', [el('span', 'stat-num', `${hits}/7`), el('span', 'muted', 'goal days')]),
+      el('div', 'stat', [el('span', 'stat-num', logged ? fmt(kcal / logged) : '–'), el('span', 'muted', 'avg kcal')]),
+      el('div', 'stat', [el('span', 'stat-num', fmt(r.mealsLogged)), el('span', 'muted', 'meals logged')]),
+    ]),
+  ]);
+
+  const badges = el('section', 'badges-section', [
+    el('div', 'section-head', [el('h3', 'section-title', 'Badges'), el('span', 'muted', `${earned.size} of ${BADGES.length}`)]),
+    el('ul', 'badge-grid', BADGES.map(b => badgeTile(b, earned.has(b.id)))),
+  ]);
+
+  const how = el('details', 'card how-card', [
+    el('summary', null, 'How streaks work'),
+    el('ul', 'how-list', [
+      el('li', null, 'A day counts when calories land within 10% of your goal, protein reaches 90% of its goal, and carbs and fat stay under 110%. Goals you leave empty are ignored.'),
+      el('li', null, 'Days are judged once they end, so a new flame shows up the next morning.'),
+      el('li', null, 'Every 7 days in a row earns a streak freeze (you can hold 2). A missed day uses one instead of resetting your streak.'),
+      el('li', null, 'If a photo estimate fails, fix it within 3 days or the day is judged on the meals that were measured.'),
+      el('li', null, 'XP: 10 per meal (up to 4 a day), 50 per goal day, plus 5 per streak day (up to 50).'),
+    ]),
+  ]);
+
+  root.replaceChildren(
+    el('header', 'today-head', [el('p', 'today-hello', 'Your progress'), el('h2', 'today-date', 'Keep the flame going')]),
+    hero, level, week, badges, how,
+  );
+  stagger(root);
+}
+
+/* ---------- meal breakdown flower ---------- */
+
+const PETAL_COLORS = ['var(--flame)', 'var(--protein)', 'var(--basil-bright)', 'var(--carbs)', 'var(--fat)', 'var(--ice)'];
+
+// Petals around the meal photo, one per food, sized and labelled by its
+// share of the meal's calories (reference: "Vegetable Salad" flower).
+export function flower(foods, thumbUrl) {
+  const shares = foodShares(foods);
+  if (shares.length < 2) return null;
+  const n = shares.length;
+  const art = svg('svg', { viewBox: '-150 -150 300 300', class: 'flower-art', 'aria-hidden': 'true' });
+  const defs = svg('defs');
+  art.appendChild(defs);
+  shares.forEach((s, i) => {
+    const id = `petal-grad-${i}`;
+    defs.appendChild(svg('radialGradient', { id, cx: '0', cy: '0', r: '1', gradientUnits: 'userSpaceOnUse', gradientTransform: 'scale(140)' }, [
+      svg('stop', { offset: '.25', 'stop-color': PETAL_COLORS[i % PETAL_COLORS.length], 'stop-opacity': '.55' }),
+      svg('stop', { offset: '1', 'stop-color': PETAL_COLORS[i % PETAL_COLORS.length], 'stop-opacity': '.08' }),
+    ]));
+    const angle = (360 / n) * i - 90;
+    const reach = 92 + Math.min(40, s.pct * 0.6);
+    const w = Math.min(64, 300 / n);
+    const petal = svg('path', {
+      d: `M0 0 C ${w} -18, ${w} -${reach}, 0 -${reach} C -${w} -${reach}, -${w} -18, 0 0 Z`,
+      fill: `url(#${id})`,
+      class: 'petal',
+      transform: `rotate(${angle + 90})`,
+      style: `--i:${i}`,
+    });
+    art.appendChild(petal);
+  });
+  const labels = shares.map((s, i) => {
+    const a = ((360 / n) * i - 90) * Math.PI / 180;
+    const rr = 98;
+    const lab = el('span', 'petal-label', [el('strong', null, `${s.pct}%`), el('span', null, s.name)]);
+    lab.style.left = `${50 + (Math.cos(a) * rr) / 3}%`;
+    lab.style.top = `${50 + (Math.sin(a) * rr) / 3}%`;
+    lab.style.setProperty('--i', i);
+    return lab;
+  });
+  const center = el('div', 'flower-center');
+  if (thumbUrl) {
+    const img = el('img');
+    img.src = thumbUrl;
+    img.alt = '';
+    center.appendChild(img);
+  } else {
+    center.appendChild(icon('i-flame'));
+  }
+  const wrap = el('figure', 'flower', [art, center, ...labels]);
+  wrap.setAttribute('aria-label', `Calories by food: ${shares.map(s => `${s.name} ${s.pct}%`).join(', ')}`);
+  return wrap;
+}
+
+/* ---------- motion helpers ---------- */
+
+// Cards rise in one after another (first 8 only).
+export function stagger(root) {
+  if (reducedMotion()) return;
+  [...root.children].slice(0, 8).forEach((c, i) => {
+    c.classList.add('rise');
+    c.style.setProperty('--d', `${i * 30}ms`);
+  });
+}

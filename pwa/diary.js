@@ -67,7 +67,8 @@ function renderCalendar(days) {
     const entries = days.get(key) || [];
     const review = reviews.get(key);
     const kcal = measuredCalories(entries);
-    const cell = el('button', 'cal-cell', [
+    const state = ctx.getDayState?.(key);
+    const cell = el('button', `cal-cell${state ? ` st-${state}` : ''}`, [
       el('span', 'cal-num', String(d)),
       el('span', 'cal-kcal', entries.length ? (kcal >= 1000 ? `${(kcal / 1000).toFixed(1)}k` : fmt(kcal)) : ''),
       review ? el('span', `dot ${scoreClass(review.score)}`) : el('span', 'dot none'),
@@ -83,6 +84,7 @@ function renderCalendar(days) {
       dateFromKey(key).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }),
       entries.length ? `${fmt(kcal)} kcal` : 'nothing logged',
       review ? `score ${review.score} of 10` : null,
+      { hit: 'goals hit', frozen: 'streak freeze used', miss: 'goals missed', unresolved: 'a meal needs fixing' }[state],
     ].filter(Boolean).join(', '));
     grid.appendChild(cell);
   }
@@ -169,7 +171,7 @@ async function renderDay() {
   const section = $('diary-day');
   const entries = (byDay(ctx.getEntries()).get(selected) || []).slice().reverse(); // oldest first
   const t = dayTitle(selected);
-  const nodes = [...ctx.daySummary({ ...t, entries })];
+  const nodes = [...ctx.daySummary({ ...t, key: selected, entries })];
   const card = reviewCard(selected, entries);
   if (card) nodes.push(card);
   if (!entries.length) nodes.push(el('p', 'muted diary-none', 'Nothing logged on this day.'));

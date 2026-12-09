@@ -91,20 +91,37 @@ export const FoodAPI = {
    * change. Shape: { calories, protein_g, carbs_g, fat_g } — each a positive
    * number or absent. */
 
-  async saveGoals(goals) {
+  // goalHistory: [{ from: 'YYYY-MM-DD', goals }] (game.js), written with the
+  // goals so past days keep being judged against the goals they had.
+  async saveGoals(goals, goalHistory) {
     return log.time('saveGoals', async () => {
-      const { data, error } = await sb.auth.updateUser({ data: { goals } });
+      const data = { goals };
+      if (goalHistory) data.goal_history = goalHistory;
+      const { data: res, error } = await sb.auth.updateUser({ data });
       assertOk(error, 'saveGoals:');
-      return data.user?.user_metadata?.goals || {};
+      log.debug('goal_history now', res.user?.user_metadata?.goal_history);
+      return res.user?.user_metadata?.goals || {};
     });
+  },
+
+  async saveGoalHistory(goalHistory) {
+    const { error } = await sb.auth.updateUser({ data: { goal_history: goalHistory } });
+    assertOk(error, 'saveGoalHistory:');
+  },
+
+  // What the game has already celebrated: { streak, level, badges[], at }.
+  async saveGameSeen(seen) {
+    const { error } = await sb.auth.updateUser({ data: { game_seen: seen } });
+    assertOk(error, 'saveGameSeen:');
   },
 
   // Goals, profile (goal calculator inputs) and time zone in one update.
   // updateUser merges top-level metadata keys, so others are kept.
-  async saveProfile(profile, goals) {
+  async saveProfile(profile, goals, goalHistory) {
     return log.time('saveProfile', async () => {
       const data = { profile };
       if (goals) data.goals = goals;
+      if (goalHistory) data.goal_history = goalHistory;
       const { data: res, error } = await sb.auth.updateUser({ data });
       assertOk(error, 'saveProfile:');
       return res.user?.user_metadata || {};

@@ -8,6 +8,9 @@ import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
+import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
+import { renderToday, renderProgress, flower, icon } from './screens.js';
+import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
 
@@ -21,9 +24,6 @@ const els = {
   otpCode: $('otp-code'),
   authStatus: $('auth-status'),
   signoutBtn: $('signout-btn'),
-  logView: $('log-view'),
-  entriesList: $('entries-list'),
-  emptyState: $('empty-state'),
   addBtn: $('add-btn'),
   cameraInput: $('camera-input'),
   galleryInput: $('gallery-input'),
@@ -63,10 +63,18 @@ const GOAL_KEYS = ['calories', 'protein_g', 'carbs_g', 'fat_g'];
 let goals = {};
 // Goal-calculator inputs (user_metadata.profile), or null.
 let profile = null;
-// All entries from the last renderLog, newest first; the diary reads these.
+// All entries from the last refresh, newest first; the diary reads these.
 let entriesCache = [];
-// Visible tab when signed in: 'meals' | 'diary' | 'plan'.
-let currentTab = 'meals';
+// Visible tab when signed in, mirrored in location.hash.
+const TABS = ['today', 'diary', 'plan', 'progress'];
+const tabFromHash = () => (TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today');
+let currentTab = tabFromHash();
+// Game: goal history (user_metadata.goal_history, migrated if missing),
+// what was celebrated (game_seen), and the last replay of all entries.
+let goalHistory = [];
+let gameSeenServer = null;
+let lastReplay = null;
+let thumbUrlCache = new Map();
 
 // Editor state: null when closed.
 let draft = null;
@@ -101,20 +109,6 @@ function guessMeal(date = new Date()) {
 function toLocalInputValue(ms) {
   const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
   return d.toISOString().slice(0, 16);
-}
-
-// { key, title, date } for a day heading: "Today" / "Tuesday 8 December".
-function dayParts(ms) {
-  const d = new Date(ms);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const day = new Date(d); day.setHours(0, 0, 0, 0);
-  const diff = Math.round((today - day) / 86400000);
-  const weekday = d.toLocaleDateString(undefined, { weekday: 'long' });
-  const sameYear = d.getFullYear() === today.getFullYear();
-  const date = d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }) });
-  if (diff === 0) return { key: day.toDateString(), title: 'Today', date: `${weekday} ${date}` };
-  if (diff === 1) return { key: day.toDateString(), title: 'Yesterday', date: `${weekday} ${date}` };
-  return { key: day.toDateString(), title: weekday, date };
 }
 
 function timeLabel(ms) {
@@ -192,42 +186,72 @@ async function processFile(file) {
 
 function showView(name) {
   log.debug('view:', name);
-  const signedIn = name === 'log';
+  const signedIn = name === 'app';
   els.setupView.hidden = name !== 'setup';
   els.authView.hidden = name !== 'auth';
   $('tabs').hidden = !signedIn;
-  els.exportBtn.hidden = !signedIn;
-  els.goalsBtn.hidden = !signedIn;
-  els.signoutBtn.hidden = !signedIn;
+  $('header-game').hidden = !signedIn;
+  document.body.classList.toggle('signed-in', signedIn);
   if (signedIn) {
-    setTab(currentTab);
+    setTab(currentTab, false);
   } else {
-    for (const id of ['log-view', 'diary-view', 'plan-view']) $(id).hidden = true;
-    els.addBtn.hidden = true;
+    for (const t of TABS) $(`${t}-view`).hidden = true;
   }
 }
 
-function setTab(tab) {
-  currentTab = tab;
-  els.logView.hidden = tab !== 'meals';
-  $('diary-view').hidden = tab !== 'diary';
-  $('plan-view').hidden = tab !== 'plan';
-  els.addBtn.hidden = tab === 'plan';
-  for (const b of $('tabs').querySelectorAll('button')) {
-    const on = b.dataset.tab === tab;
-    b.classList.toggle('active', on);
-    if (on) b.setAttribute('aria-current', 'page');
-    else b.removeAttribute('aria-current');
+function setTab(tab, animate = true) {
+  const swap = () => {
+    currentTab = tab;
+    for (const t of TABS) $(`${t}-view`).hidden = t !== tab;
+    for (const b of $('tabs').querySelectorAll('button[data-tab]')) {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
+    if (location.hash.slice(1) !== tab) history.replaceState(null, '', `#${tab}`);
+    window.scrollTo(0, 0);
+    renderTab();
+  };
+  if (animate && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.startViewTransition(swap);
+  } else {
+    swap();
   }
-  window.scrollTo(0, 0);
-  if (tab === 'diary') renderDiary();
-  if (tab === 'plan') renderPlan();
+}
+
+function renderTab() {
+  if (currentTab === 'diary') renderDiary();
+  if (currentTab === 'plan') renderPlan();
+  if (currentTab === 'today') renderTodayTab();
+  if (currentTab === 'progress') renderProgressTab();
 }
 
 $('tabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]');
   if (b && b.dataset.tab !== currentTab) setTab(b.dataset.tab);
 });
+window.addEventListener('hashchange', () => {
+  const t = tabFromHash();
+  if (t !== currentTab && session) setTab(t);
+});
+
+/* ---------- profile sheet ---------- */
+
+function openProfile() {
+  $('profile-email').textContent = session?.user?.email || '';
+  const g = goals;
+  $('profile-goals').replaceChildren(...(g.calories
+    ? [['Calories', g.calories, 'kcal'], ['Protein', g.protein_g, 'g'], ['Carbs', g.carbs_g, 'g'], ['Fat', g.fat_g, 'g']]
+      .filter(([, v]) => v)
+      .map(([n, v, u]) => el('div', 'pg', [el('span', 'pg-val', `${fmt(v)}`), el('span', 'muted', `${n} ${u}`)]))
+    : [el('p', 'muted', 'No goals yet. Set a calorie goal to start your streak.')]));
+  $('profile-sheet').hidden = false;
+}
+const closeProfile = () => { $('profile-sheet').hidden = true; };
+$('profile-btn').addEventListener('click', openProfile);
+$('profile-close').addEventListener('click', closeProfile);
+$('profile-sheet').addEventListener('click', e => { if (e.target === $('profile-sheet')) closeProfile(); });
 
 /* ---------- auth ---------- */
 
@@ -341,23 +365,30 @@ els.signoutBtn.addEventListener('click', async () => {
 function resetSignedOutUI() {
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox, $('calc'), $('plan-source-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
   entriesCache = [];
   profile = null;
-  currentTab = 'meals';
+  currentTab = 'today';
+  goalHistory = [];
+  gameSeenServer = null;
+  lastReplay = null;
+  thumbUrlCache = new Map();
+  $('today-body').innerHTML = '';
+  $('progress-body').innerHTML = '';
+  $('overlay-root').innerHTML = '';
   afterSignInDone = false;
   resetDiary();
   $('diary-day').innerHTML = '';
   $('plan-body').innerHTML = '';
   els.lightboxImg.removeAttribute('src');
-  els.entriesList.innerHTML = '';
   revokeUrls();
   analyzing.clear();
 }
 
-/* ---------- log list rendering ---------- */
+/* ---------- loading and the game ---------- */
 
-async function renderLog() {
+// Reload entries, replay the game, redraw the visible tab and header.
+async function refresh() {
   revokeUrls();
   let entries;
   try {
@@ -367,34 +398,113 @@ async function renderLog() {
     toast('Could not load meals. Check your connection and reopen the app.', 4000);
     return;
   }
-
   entriesCache = entries;
-  if (currentTab === 'diary') renderDiary();
-  if (currentTab === 'plan') renderPlan();
 
-  const thumbUrls = await FoodAPI.signUrls(entries.map(e => e.thumbPath).filter(Boolean))
-    .catch(() => new Map());
-
-  els.emptyState.hidden = entries.length > 0;
-  els.entriesList.innerHTML = '';
-
-  // Entries arrive newest-first, so consecutive grouping by local day is enough.
-  const days = [];
-  for (const entry of entries) {
-    const parts = dayParts(entry.timestamp);
-    if (days.at(-1)?.key !== parts.key) days.push({ ...parts, entries: [] });
-    days.at(-1).entries.push(entry);
+  // Users who set goals before the game: count them from their first meal.
+  if (!goalHistory.length) {
+    const migrated = migrateGoalHistory({ goals }, entries, Date.now());
+    if (migrated.length) {
+      goalHistory = migrated;
+      FoodAPI.saveGoalHistory(migrated).then(() => log.info('goal history migrated from', migrated[0].from))
+        .catch(err => log.warn('could not save goal history:', err.message));
+    }
   }
 
-  for (const day of days) {
-    const section = el('section', 'day');
-    section.append(...daySummary(day));
-    const list = el('ol', 'meals');
-    for (const entry of day.entries) list.appendChild(mealRow(entry, thumbUrls.get(entry.thumbPath)));
-    section.appendChild(list);
-    els.entriesList.appendChild(section);
+  const prevStatus = lastReplay?.today.status;
+  lastReplay = replay(entries, goalHistory, Date.now());
+  log.debug('replay', { streak: lastReplay.streak, freezes: lastReplay.freezes, xp: lastReplay.xp, level: lastReplay.level, today: lastReplay.today.status });
+  renderHeader(prevStatus);
+
+  const today = lastReplay.today.key;
+  const todays = entries.filter(e => localDayKey(e.timestamp) === today);
+  thumbUrlCache = await FoodAPI.signUrls(todays.map(e => e.thumbPath).filter(Boolean)).catch(() => new Map());
+  renderTab();
+  checkCelebrations();
+}
+
+function renderHeader(prevStatus) {
+  const r = lastReplay;
+  const streak = $('hdr-streak');
+  streak.querySelector('.n').textContent = String(r.streak);
+  streak.classList.toggle('cold', !r.streak);
+  streak.classList.toggle('pending', r.today.status === 'on_track');
+  streak.title = r.today.status === 'on_track'
+    ? `${r.streak}-day streak · on track for ${r.streak + 1}` : `${r.streak}-day streak`;
+  $('hdr-level').querySelector('.n').textContent = String(r.level);
+  $('hdr-level').title = `Level ${r.level} · ${fmt(r.xp)} XP`;
+  if (prevStatus && prevStatus !== r.today.status) streak.classList.add('pop');
+  streak.addEventListener('animationend', () => streak.classList.remove('pop'), { once: true });
+}
+
+function renderTodayTab() {
+  if (!lastReplay) return;
+  const today = lastReplay.today.key;
+  renderToday($('today-body'), {
+    r: lastReplay,
+    entries: entriesCache.filter(e => localDayKey(e.timestamp) === today),
+    thumbUrls: thumbUrlCache,
+    mealRow,
+    openGoals: openGoalsSheet,
+    logMeal: () => els.addBtn.click(),
+  });
+}
+
+function renderProgressTab() {
+  if (!lastReplay) return;
+  renderProgress($('progress-body'), { r: lastReplay, seen: readSeen(), entries: entriesCache });
+}
+
+/* ---------- celebrations ---------- */
+
+const seenKey = () => `foodlog:game_seen:${session?.user?.id}`;
+
+function readSeen() {
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem(seenKey()) || 'null'); } catch { /* corrupt: ignore */ }
+  return mergeSeen(gameSeenServer, local);
+}
+
+let celebrating = false;
+async function checkCelebrations() {
+  if (!lastReplay || !session || celebrating) return;
+  const due = celebrationsDue(lastReplay, readSeen());
+  const any = due.firstRun || due.streakGain || due.streakLost || due.levelUps.length || due.newBadges.length;
+  if (!any) return;
+  // Local copy first, so a failed server save can't replay these.
+  localStorage.setItem(seenKey(), JSON.stringify(due.nextSeen));
+  gameSeenServer = due.nextSeen;
+  FoodAPI.saveGameSeen(due.nextSeen).catch(err => log.warn('could not save game_seen:', err.message));
+  celebrating = true;
+  try {
+    if (due.firstRun) {
+      if (lastReplay.mealsLogged) {
+        await queueOverlay('welcome', { streak: lastReplay.streak, level: lastReplay.level, badges: lastReplay.badges.size });
+      }
+      return;
+    }
+    if (due.streakGain) await queueOverlay('streak', { ...due.streakGain, freezes: lastReplay.freezes });
+    else if (due.streakLost) await queueOverlay('reset', {});
+    for (const level of due.levelUps) await queueOverlay('level', { level });
+    for (const id of due.newBadges) {
+      const b = BADGES.find(x => x.id === id);
+      if (b) await queueOverlay('badge', b);
+    }
+  } finally {
+    celebrating = false;
+    if (currentTab === 'progress') renderProgressTab();
   }
 }
+
+// Back in the app on a new day: yesterday may have just become a flame.
+let lastVisibleDay = localDayKey();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !session) return;
+  const today = localDayKey();
+  if (today !== lastVisibleDay) {
+    lastVisibleDay = today;
+    refresh();
+  }
+});
 
 /* ---------- daily totals ---------- */
 
@@ -420,6 +530,11 @@ function daySummary(day) {
       el('span', 'day-of', goals.calories ? `of ${fmt(goals.calories)} kcal` : 'kcal'),
     ]),
   ]);
+  const state = day.key && lastReplay?.days.get(day.key);
+  const VERDICT = { hit: ['Goals hit', 'i-flame'], frozen: ['Freeze used', 'i-ice'], miss: ['Missed', 'i-target'], unresolved: ['Fix a meal', 'i-pencil'] };
+  if (VERDICT[state]) {
+    head.firstChild.appendChild(el('span', `verdict v-${state}`, [icon(VERDICT[state][1]), el('span', null, VERDICT[state][0])]));
+  }
   nodes.push(head);
 
   const status = el('div', 'day-status', [el('span', null, `${n} meal${n === 1 ? '' : 's'}`)]);
@@ -468,10 +583,12 @@ function sanitizeGoals(raw) {
   return out;
 }
 
-els.goalsBtn.addEventListener('click', () => {
+function openGoalsSheet() {
   for (const k of GOAL_KEYS) els.goalsForm.elements[k].value = goals[k] ?? '';
+  closeProfile();
   els.goalsSheet.hidden = false;
-});
+}
+els.goalsBtn.addEventListener('click', openGoalsSheet);
 $('goals-cancel').addEventListener('click', () => { els.goalsSheet.hidden = true; });
 $('goals-calc').addEventListener('click', () => {
   els.goalsSheet.hidden = true;
@@ -488,10 +605,12 @@ els.goalsForm.addEventListener('submit', async e => {
   els.goalsSave.disabled = true;
   try {
     if (goals.fiber_g) next.fiber_g = goals.fiber_g;
-    goals = sanitizeGoals(await FoodAPI.saveGoals(next));
+    const history = upsertGoalHistory(goalHistory, localDayKey(), next);
+    goals = sanitizeGoals(await FoodAPI.saveGoals(next, history));
+    goalHistory = history;
     els.goalsSheet.hidden = true;
     toast('Goals saved');
-    await renderLog();
+    await refresh();
   } catch (err) {
     log.error(err);
     toast(`Could not save goals: ${err.message}`, 4000);
@@ -638,6 +757,7 @@ function renderAiBox() {
   els.analyzeBtn.textContent = a?.status === 'done' ? 'Estimate again' : 'Estimate calories';
   els.aiFoods.hidden = true;
   els.aiSummary.innerHTML = '';
+  $('ai-box').querySelector('.flower')?.remove();
   if (draft?.mode === 'new') {
     els.aiSummary.textContent = 'Calories and macros are estimated from the photo after you save.';
     return;
@@ -664,6 +784,8 @@ function renderAiBox() {
     el('span', 'ai-macros', `Protein ${fmt(a.protein_g)} g, carbs ${fmt(a.carbs_g)} g, fat ${fmt(a.fat_g)} g`),
     el('span', null, `. Estimate confidence: ${a.confidence}.`),
   );
+  const petals = a.foods?.length ? flower(a.foods, els.editorPreview.getAttribute('src')) : null;
+  if (petals) els.aiSummary.before(petals);
   if (a.foods?.length) {
     els.aiFoods.innerHTML = '';
     // Foods from before database lookups have no source: show them read-only.
@@ -970,7 +1092,7 @@ async function runAnalysis(entryId) {
     draft.analysisDirty = false; // a fresh estimate replaces any edits
     renderAiBox();
   }
-  await renderLog();
+  await refresh();
 }
 
 els.analyzeBtn.addEventListener('click', () => {
@@ -1016,9 +1138,13 @@ els.editorSave.addEventListener('click', async () => {
     }
     if (draft?.id === record.id) closeEditor();
     toast(isNew || reestimate ? 'Meal saved. Estimating calories…' : 'Meal saved');
+    if (isNew) {
+      const day = localDayKey(record.timestamp);
+      if (entriesCache.filter(e => localDayKey(e.timestamp) === day).length < 4) xpFloat(els.addBtn, 10);
+    }
     // fire-and-forget; card updates when done
     if (isNew || reestimate) runAnalysis(record.id);
-    await renderLog();
+    await refresh();
   } catch (err) {
     log.error(err);
     toast(`Meal not saved: ${err.message}`, 4000);
@@ -1036,7 +1162,7 @@ els.editorDelete.addEventListener('click', async () => {
     await FoodAPI.deleteEntry(draft.existing);
     closeEditor();
     toast('Meal deleted');
-    await renderLog();
+    await refresh();
   } catch (err) {
     log.error(err);
     toast(`Meal not deleted: ${err.message}`, 4000);
@@ -1123,6 +1249,8 @@ if ('serviceWorker' in navigator && isLocalHost && !swForced) {
 function applyMetadata(meta) {
   goals = sanitizeGoals(meta?.goals);
   profile = meta?.profile || null;
+  if (Array.isArray(meta?.goal_history) && meta.goal_history.length) goalHistory = meta.goal_history;
+  gameSeenServer = meta?.game_seen || null;
 }
 
 // Keep the server's copy of this device's time zone current (the nightly
@@ -1153,10 +1281,11 @@ async function afterSignIn() {
 initCalc({
   getProfile: () => profile,
   getGoals: () => goals,
+  goalHistoryWith: next => upsertGoalHistory(goalHistory, localDayKey(), next),
   onSaved(meta) {
     applyMetadata(meta);
     refreshPlanEditor();
-    renderLog();
+    refresh();
   },
 });
 
@@ -1165,6 +1294,7 @@ initDiary({
   getGoals: () => goals,
   daySummary,
   mealRow,
+  getDayState: key => lastReplay?.days.get(key) || null,
 });
 
 initPlanner({
@@ -1189,8 +1319,8 @@ async function init() {
     session = s;
     applyMetadata(s?.user?.user_metadata);
     if (s && !wasSignedIn) {
-      showView('log');
-      renderLog().then(afterSignIn);
+      showView('app');
+      refresh().then(afterSignIn);
     } else if (!s) {
       resetSignedOutUI();
       showView('auth');
@@ -1199,8 +1329,8 @@ async function init() {
   });
   if (session) {
     applyMetadata(session.user?.user_metadata);
-    showView('log');
-    renderLog().then(afterSignIn);
+    showView('app');
+    refresh().then(afterSignIn);
   } else {
     showView('auth');
     restoreAuthFormState();

@@ -36,23 +36,33 @@
       <symbol id="i-next" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
       <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2l5.5 1.8-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5l-1.8-5.5A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/></symbol>
       <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4.5 19.5h4l10-10a2.1 2.1 0 0 0-4-4l-10 10z"/></symbol>
+      <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.3 2.2-5.3 3.6-7.4.5 1.6 1.3 2.6 2.4 3.1-.1-2.9 1.2-5.6 3.6-7.5-.2 3.2 1 5 2.4 6.8 1.1 1.4 1 3.3 1 5 0 3.6-2.6 6.2-6.5 6.2z"/><path d="M12 21c-1.7 0-2.9-1.2-2.9-2.8 0-1.7 1.3-2.6 2.1-3.8.4.9 1 1.3 1.6 1.5.3-.9.9-1.6 1.6-2.1.4 1.5 1.4 2.2 1.4 4 0 1.9-1.6 3.2-3.8 3.2z"/></symbol>
+      <symbol id="i-ice" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M3.8 10.8l3.4.9-.9 3.4M20.2 13.2l-3.4-.9.9-3.4M6.3 8.9l.9 3.4-3.4.9M17.7 15.1l-.9-3.4 3.4-.9"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r="1"/><circle cx="4.75" cy="12" r="1"/><circle cx="4.75" cy="17.5" r="1"/></symbol>
+      <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7.5 4.5h9v5a4.5 4.5 0 0 1-9 0zM7.5 6.5H4.5a3 3 0 0 0 3 4M16.5 6.5h3a3 3 0 0 1-3 4M12 14v3.5M8.5 20h7M9.5 17.5h5"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.75"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z"/></symbol>
+      <symbol id="b-bite" viewBox="0 0 24 24"><path d="M15.5 4.6A8 8 0 1 0 19.4 8.5a2.4 2.4 0 0 1-2.6-2.6 2.4 2.4 0 0 1-1.3-1.3z"/><path d="M9 11.5h.01M12 15h.01M9.5 15.5h.01"/></symbol>
+      <symbol id="b-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/></symbol>
+      <symbol id="b-flame" viewBox="0 0 24 24"><use href="#i-flame"/></symbol>
+      <symbol id="b-crown" viewBox="0 0 24 24"><path d="M4 8l4 4 4-7 4 7 4-4-1.5 10h-13z"/><path d="M6 20.5h12"/></symbol>
+      <symbol id="b-bolt" viewBox="0 0 24 24"><path d="M13.5 3 5.5 13.5H11L10 21l8-10.5h-5.5z"/></symbol>
+      <symbol id="b-camera" viewBox="0 0 24 24"><use href="#i-camera"/></symbol>
+      <symbol id="b-rise" viewBox="0 0 24 24"><path d="M4 17.5 9.5 12l3.5 3.5L20 8.5M14.5 8.5H20V14"/></symbol>
     </defs>
   </svg>
 
   <header class="app-header">
     <h1 class="brand">Food Logger</h1>
-    <nav class="header-actions" aria-label="Account">
-      <button id="goals-btn" class="icon-btn" title="Daily goals" aria-label="Daily goals" hidden><svg class="icon"><use href="#i-target"/></svg></button>
-      <button id="export-btn" class="icon-btn" title="Export data" aria-label="Export data" hidden><svg class="icon"><use href="#i-download"/></svg></button>
-      <button id="signout-btn" class="icon-btn" title="Sign out" aria-label="Sign out" hidden><svg class="icon"><use href="#i-signout"/></svg></button>
-    </nav>
+    <div class="header-game" id="header-game" hidden>
+      <span class="pill streak-pill" id="hdr-streak" title="Day streak"><svg class="icon"><use href="#i-flame"/></svg><span class="n">0</span></span>
+      <span class="pill level-pill" id="hdr-level" title="Level"><svg class="icon"><use href="#i-star"/></svg><span class="n">1</span></span>
+      <button id="profile-btn" class="icon-btn avatar-btn" aria-label="Profile and settings"><svg class="icon"><use href="#i-user"/></svg></button>
+    </div>
   </header>
-
-  <nav id="tabs" class="tabs" aria-label="Sections" hidden>
-    <button type="button" data-tab="meals" class="active" aria-current="page">Meals</button>
-    <button type="button" data-tab="diary">Diary</button>
-    <button type="button" data-tab="plan">Plan</button>
-  </nav>
 
   <!-- Shown when config.js still has placeholders -->
   <main id="setup-view" class="center-view" hidden>
@@ -84,16 +94,13 @@
     </div>
   </main>
 
-  <main id="log-view" class="log-view" hidden>
-    <div id="entries-list"></div>
-    <div id="empty-state" class="empty-state" hidden>
-      <h2 class="empty-title">Your diary is empty</h2>
-      <p class="muted">Photograph your next meal. Calories and macros are estimated after you save it.</p>
-    </div>
+  <!-- Today: dashboard for the current day -->
+  <main id="today-view" class="log-view screen" hidden>
+    <div id="today-body"></div>
   </main>
 
   <!-- Diary: month calendar + one day's totals, review and meals -->
-  <main id="diary-view" class="log-view" hidden>
+  <main id="diary-view" class="log-view screen" hidden>
     <section class="calendar" aria-labelledby="cal-title">
       <header class="cal-head">
         <button type="button" class="icon-btn" id="cal-prev" aria-label="Previous month"><svg class="icon"><use href="#i-prev"/></svg></button>
@@ -108,15 +115,39 @@
   </main>
 
   <!-- Meal plan -->
-  <main id="plan-view" class="log-view" hidden>
+  <main id="plan-view" class="log-view screen" hidden>
     <div id="plan-body"></div>
   </main>
 
-  <button id="add-btn" class="fab" aria-label="Log a meal" hidden>
-    <svg class="icon"><use href="#i-camera"/></svg><span>Log meal</span>
-  </button>
+  <!-- Progress: streak, level, badges -->
+  <main id="progress-view" class="log-view screen" hidden>
+    <div id="progress-body"></div>
+  </main>
+
+  <nav id="tabs" class="tabbar" aria-label="Sections" hidden>
+    <button type="button" data-tab="today" class="active" aria-current="page"><svg class="icon"><use href="#i-home"/></svg><span>Today</span></button>
+    <button type="button" data-tab="diary"><svg class="icon"><use href="#i-calendar"/></svg><span>Diary</span></button>
+    <button id="add-btn" type="button" class="fab" aria-label="Log a meal"><svg class="icon"><use href="#i-camera"/></svg></button>
+    <button type="button" data-tab="plan"><svg class="icon"><use href="#i-list"/></svg><span>Plan</span></button>
+    <button type="button" data-tab="progress"><svg class="icon"><use href="#i-trophy"/></svg><span>Progress</span></button>
+  </nav>
   <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
   <input type="file" id="gallery-input" accept="image/*" hidden>
+
+  <!-- Profile and settings -->
+  <div id="profile-sheet" class="sheet-backdrop" hidden>
+    <div class="sheet profile-sheet" role="dialog" aria-labelledby="profile-title">
+      <div class="profile-head">
+        <div class="profile-avatar" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></div>
+        <div><h2 class="sheet-title" id="profile-title">Your profile</h2><p class="muted" id="profile-email"></p></div>
+      </div>
+      <div class="profile-goals" id="profile-goals"></div>
+      <button class="sheet-option" id="goals-btn"><svg class="icon"><use href="#i-target"/></svg><span>Daily goals<small class="muted">Set them or calculate from your details</small></span></button>
+      <button class="sheet-option" id="export-btn"><svg class="icon"><use href="#i-download"/></svg><span>Export data<small class="muted">All meals and photos as JSON</small></span></button>
+      <button class="sheet-option" id="signout-btn"><svg class="icon"><use href="#i-signout"/></svg><span>Sign out</span></button>
+      <button class="sheet-option cancel" id="profile-close">Close</button>
+    </div>
+  </div>
 
   <!-- Capture source chooser -->
   <div id="source-sheet" class="sheet-backdrop" hidden>
@@ -298,6 +329,7 @@
     <img id="lightbox-img" alt="Meal photo, full size">
   </div>
 
+  <div id="overlay-root" class="overlay-root"></div>
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script type="module" src="app.js"></script>
