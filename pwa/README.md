@@ -5,7 +5,7 @@ Zero-build PWA. Snap meal photo → tag it → Groq vision estimates calories/ma
 **Stack**
 - **Supabase** — Postgres (entries), Storage (private `meals` bucket), Auth (email magic link / OTP)
 - **Vercel** — static hosting + `api/analyze` serverless function
-- **Groq** — Llama-4 Scout vision model for nutrition estimates (key never leaves server)
+- **Groq** — Qwen 3.8 vision model for nutrition estimates (key never leaves server)
 
 All user data isolated per account via Row Level Security; images in per-user storage folders with matching policies.
 
@@ -61,7 +61,7 @@ Then in Vercel dashboard → Project → **Settings → Environment Variables**,
 | `SUPABASE_URL` | `https://<ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → `service_role` (secret!) |
 | `GROQ_API_KEY` | from Groq console |
-| `GROQ_MODEL` | *(optional)* default `meta-llama/llama-4-scout-17b-16e-instruct` |
+| `GROQ_MODEL` | *(optional)* default `qwen/qwen3.8-27b` |
 
 Redeploy after adding env vars (`vercel --prod`).
 
@@ -82,7 +82,10 @@ Browser (PWA)
  ├── Supabase Storage   — image upload/read via signed URLs (private bucket)
  └── POST /api/analyze  — Vercel function:
        verifies user JWT → loads image (service role) →
-       Groq vision → writes entries.analysis → returns result
+       Groq vision (foods + grams + search terms) →
+       looks each food up in public.foods (barcode → Open Food Facts,
+       brand → OFF India, Indian dish → INDB, else USDA/IFCT; AI estimate
+       if nothing matches) → per-100 g × grams → writes entries.analysis
 ```
 
 - Images downscaled client-side: 1280px JPEG (sent to Groq) + 200px thumbnail.
@@ -103,7 +106,34 @@ Browser (PWA)
 | `tags` | text[] | user tags, drive suggestions |
 | `note` | text | free text |
 | `image_path` / `thumb_path` | text | `<user_id>/<id>.jpg` in `meals` bucket |
-| `analysis` | jsonb | `{status}` → `{status:'done', calories, protein_g, carbs_g, fat_g, foods[], confidence, model, analyzed_at}` |
+| `barcodes` | text[] | up to 5 packaged-product barcodes, looked up on Open Food Facts |
+| `analysis` | jsonb | `{status}` → `{status:'done', calories, protein_g, carbs_g, fat_g, foods[], confidence, model, analyzed_at, edited_at?}`. Each food: `name, quantity, grams, calories, protein_g, carbs_g, fat_g, per100, source, food_id, matched_name`. Older entries have foods without `per100`/`grams` and render read-only. |
+
+## Nutrition data (`public.foods`)
+
+Reference table of per-100 g values, read by `search_foods(q, n, sources)` (pg_trgm word similarity). Only the service role writes it.
+
+| source | what | licence |
+|---|---|---|
+| `fndds`, `sr_legacy` | [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets): about 13k generic foods and dishes | Public domain (CC0) |
+| `indb` | [Indian Nutrient Databank](https://github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-): about 1,000 cooked Indian recipes | No licence file: private, personal use only |
+| `ifct` | IFCT 2017, ICMR-NIN (via the `@ifct2017/compositions` package): about 500 Indian ingredients | © ICMR-NIN: private, personal use only |
+| `off` | [Open Food Facts](https://world.openfoodfacts.org): Indian packaged products, plus barcode lookups cached by the API | ODbL: attribution shown in the app; never publish the table |
+
+If the app becomes public or commercial, get permission for INDB and IFCT first. **Never commit downloaded data files.**
+
+Loading it (data files in a scratch folder, not the repo; run in your own terminal so the secret key stays local):
+
+```bash
+cd scripts && npm install && cd ..
+export SUPABASE_URL=https://<ref>.supabase.co SUPABASE_SERVICE_ROLE_KEY=<secret key>
+node scripts/import-foods.mjs usda <fndds_csv_dir> <sr_legacy_csv_dir>
+node scripts/import-foods.mjs indb <path/to/INDB.xlsx>
+node scripts/import-foods.mjs ifct <path/to/compositions.csv>
+node scripts/import-foods.mjs off <path/to/en.openfoodfacts.org.products.csv.gz>
+```
+
+Re-running an import updates rows in place. Optional Vercel env var `OFF_USER_AGENT` sets the User-Agent sent to Open Food Facts (default `FoodLogger/1.0`).
 
 ## Debugging & logs
 

@@ -2,6 +2,8 @@
 import { FoodAPI } from './db.js';
 import { isConfigured } from './config.js';
 import { createLogger } from './logger.js';
+import { scaleFood, sumFoods } from './nutrition.js';
+import { isValidBarcode, decodeBarcodeFromFile } from './barcode.js';
 
 const log = createLogger('app');
 
@@ -40,6 +42,11 @@ const els = {
   aiSummary: $('ai-summary'),
   aiFoods: $('ai-foods'),
   analyzeBtn: $('analyze-btn'),
+  barcodeChips: $('barcode-chips'),
+  barcodeScan: $('barcode-scan'),
+  barcodeType: $('barcode-type'),
+  barcodeFile: $('barcode-file'),
+  barcodeInput: $('barcode-input'),
   lightbox: $('lightbox'),
   lightboxImg: $('lightbox-img'),
   toast: $('toast'),
@@ -116,6 +123,17 @@ function timeLabel(ms) {
 const MEAL_LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
 const fmt = n => Math.round(n).toLocaleString();
+
+// Where a food's numbers came from (analysis.foods[].source).
+const SOURCE_LABELS = {
+  fndds: 'USDA', sr_legacy: 'USDA', indb: 'Indian Nutrient Databank',
+  ifct: 'IFCT 2017', off: 'Open Food Facts', ai: 'AI estimate',
+};
+// Attribution for the databases used in an estimate.
+const SOURCE_CREDITS = {
+  fndds: 'USDA FoodData Central', sr_legacy: 'USDA FoodData Central',
+  indb: 'Indian Nutrient Databank', ifct: 'IFCT 2017 (ICMR-NIN)', off: 'Open Food Facts (ODbL)',
+};
 
 // Small DOM helper: el('div', 'class', 'text' | [children])
 function el(tag, className, content) {
@@ -552,7 +570,7 @@ async function openEditor(mode, entry, blobs) {
     ? {
         mode, id: crypto.randomUUID(),
         imageBlob: blobs.imageBlob, thumbBlob: blobs.thumbBlob,
-        tags: [], meal: guessMeal(), timestamp: now, note: '',
+        tags: [], barcodes: [], meal: guessMeal(), timestamp: now, note: '',
       }
     : { mode, ...structuredClone(entry), existing: entry };
 
@@ -563,6 +581,11 @@ async function openEditor(mode, entry, blobs) {
   els.tagInput.value = '';
   setMeal(draft.meal);
   renderSelectedTags();
+  draft.barcodes ??= [];
+  draft.swapIndex = null;
+  els.barcodeInput.value = '';
+  els.barcodeInput.hidden = true;
+  renderBarcodes();
   renderAiBox();
   els.editor.hidden = false;
 
@@ -607,6 +630,9 @@ function renderAiBox() {
       .replace('Open to estimate.', 'Estimate it below.');
     return;
   }
+  if (draft.barcodesChanged) {
+    els.aiSummary.append(el('span', 'ai-hint', 'Barcodes changed. The estimate updates when you save. '));
+  }
   els.aiSummary.append(
     el('span', 'ai-kcal', `${fmt(a.calories)} kcal`),
     el('span', 'ai-macros', `Protein ${fmt(a.protein_g)} g, carbs ${fmt(a.carbs_g)} g, fat ${fmt(a.fat_g)} g`),
@@ -614,14 +640,122 @@ function renderAiBox() {
   );
   if (a.foods?.length) {
     els.aiFoods.innerHTML = '';
-    for (const f of a.foods) {
-      els.aiFoods.append(
-        el('div', null, [f.name, f.quantity ? el('span', 'q', ` ${f.quantity}`) : '']),
-        el('div', 'k', `${fmt(f.calories)} kcal`),
-      );
-    }
+    // Foods from before database lookups have no source: show them read-only.
+    const editable = a.foods.some(f => 'source' in f);
+    els.aiFoods.classList.toggle('editable', editable);
+    a.foods.forEach((f, i) => els.aiFoods.append(editable ? foodRow(f, i) : legacyFoodRow(f)));
+    const credits = [...new Set(a.foods.map(f => SOURCE_CREDITS[f.source]).filter(Boolean))];
+    if (credits.length) els.aiFoods.append(el('div', 'ai-credits', `Data: ${credits.join(', ')}`));
     els.aiFoods.hidden = false;
   }
+}
+
+function legacyFoodRow(f) {
+  const frag = document.createDocumentFragment();
+  frag.append(
+    el('div', null, [f.name, f.quantity ? el('span', 'q', ` ${f.quantity}`) : '']),
+    el('div', 'k', `${fmt(f.calories)} kcal`),
+  );
+  return frag;
+}
+
+function foodRow(f, index) {
+  const label = f.source === 'ai' || !f.matched_name
+    ? SOURCE_LABELS.ai
+    : `${SOURCE_LABELS[f.source] || f.source}: ${f.matched_name}`;
+  const row = el('div', 'ai-food', [
+    el('div', 'ai-food-name', [
+      el('span', null, f.name),
+      f.quantity ? el('span', 'q', ` ${f.quantity}`) : '',
+      el('div', 'ai-food-src', label),
+    ]),
+    el('div', 'k', `${fmt(f.calories)} kcal`),
+  ]);
+  if (f.per100) {
+    const input = Object.assign(document.createElement('input'), {
+      type: 'number', inputMode: 'decimal', min: '1', max: '2000', step: '1',
+      className: 'grams-input', value: f.grams ?? '',
+    });
+    input.setAttribute('aria-label', `Grams of ${f.name}`);
+    input.addEventListener('change', () => {
+      const scaled = scaleFood(f, input.value);
+      if (scaled === f) { input.value = f.grams ?? ''; return; }
+      draft.analysis.foods[index] = scaled;
+      recomputeDraftAnalysis();
+    });
+    row.append(el('label', 'ai-food-grams', [input, el('span', 'q', 'g')]));
+  }
+  const change = el('button', 'text-btn ai-food-change', draft.swapIndex === index ? 'Close' : 'Change');
+  change.type = 'button';
+  change.setAttribute('aria-label', `Change the match for ${f.name}`);
+  change.addEventListener('click', () => {
+    draft.swapIndex = draft.swapIndex === index ? null : index;
+    renderAiBox();
+  });
+  row.querySelector('.ai-food-name').append(change);
+  if (draft.swapIndex !== index) return row;
+  const frag = document.createDocumentFragment();
+  frag.append(row, swapPanel(f, index));
+  return frag;
+}
+
+// Inline search to replace a food's database match.
+function swapPanel(food, index) {
+  const input = Object.assign(document.createElement('input'), {
+    type: 'search', className: 'input swap-input', value: food.matched_name ?? food.name,
+    placeholder: 'Search foods', autocomplete: 'off', enterKeyHint: 'search',
+  });
+  input.setAttribute('aria-label', `Search foods to replace ${food.name}`);
+  const results = el('div', 'swap-results');
+  const panel = el('div', 'swap-panel', [input, results]);
+  let timer = null;
+  let seq = 0;
+  const search = async () => {
+    const mine = ++seq;
+    results.textContent = 'Searching…';
+    let rows;
+    try {
+      rows = await FoodAPI.searchFoods(input.value, 8);
+    } catch (err) {
+      log.error('food search failed:', err.message);
+      if (mine === seq) results.textContent = '';
+      toast('Search failed, try again');
+      return;
+    }
+    if (mine !== seq || !draft) return;
+    results.innerHTML = '';
+    if (!rows.length) { results.textContent = 'No matches'; return; }
+    for (const r of rows) {
+      const name = r.brand ? `${r.brand} ${r.name}` : r.name;
+      const pick = el('button', 'swap-result', [
+        el('span', null, name),
+        el('span', 'q', `${SOURCE_LABELS[r.source] || r.source} · ${fmt(r.calories)} kcal/100 g`),
+      ]);
+      pick.type = 'button';
+      pick.addEventListener('click', () => {
+        const per100 = Object.fromEntries(['calories', 'protein_g', 'carbs_g', 'fat_g'].map(k => [k, Number(r[k]) || 0]));
+        draft.analysis.foods[index] = scaleFood(
+          { ...food, per100, source: r.source, food_id: r.id, matched_name: name },
+          food.grams ?? r.serving_g ?? 100,
+        );
+        draft.swapIndex = null;
+        recomputeDraftAnalysis();
+      });
+      results.append(pick);
+    }
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); search(); } });
+  setTimeout(search, 0);
+  return panel;
+}
+
+// After the user edits foods: new totals, mark for saving, redraw.
+function recomputeDraftAnalysis() {
+  const a = draft.analysis;
+  draft.analysis = { ...a, ...sumFoods(a.foods), edited_at: new Date().toISOString() };
+  draft.analysisDirty = true;
+  renderAiBox();
 }
 
 function closeEditor() {
@@ -714,6 +848,81 @@ els.tagInput.addEventListener('blur', () => {
 });
 els.tagBox.addEventListener('click', () => els.tagInput.focus());
 
+/* --- barcodes (packaged items, looked up on Open Food Facts) --- */
+
+const MAX_BARCODES = 5;
+
+function renderBarcodes() {
+  els.barcodeChips.innerHTML = '';
+  for (const code of draft.barcodes) {
+    const chip = el('button', 'selected-tag', [code, el('span', 'x', '✕')]);
+    chip.type = 'button';
+    chip.setAttribute('aria-label', `Remove barcode ${code}`);
+    chip.addEventListener('click', () => {
+      draft.barcodes = draft.barcodes.filter(c => c !== code);
+      barcodesChanged();
+    });
+    els.barcodeChips.appendChild(chip);
+  }
+  const full = draft.barcodes.length >= MAX_BARCODES;
+  els.barcodeScan.disabled = full;
+  els.barcodeType.disabled = full;
+}
+
+function barcodesChanged() {
+  if (draft.mode !== 'new') draft.barcodesChanged = true;
+  renderBarcodes();
+  renderAiBox();
+}
+
+function addBarcode(code) {
+  if (draft.barcodes.includes(code)) { toast('That barcode is already added'); return false; }
+  if (draft.barcodes.length >= MAX_BARCODES) { toast(`Up to ${MAX_BARCODES} barcodes per meal`); return false; }
+  draft.barcodes = [...draft.barcodes, code];
+  barcodesChanged();
+  return true;
+}
+
+els.barcodeScan.addEventListener('click', () => els.barcodeFile.click());
+els.barcodeFile.addEventListener('change', async () => {
+  const file = els.barcodeFile.files?.[0];
+  els.barcodeFile.value = '';
+  if (!file || !draft) return;
+  const forId = draft.id;
+  els.barcodeScan.disabled = true;
+  els.barcodeScan.textContent = 'Reading…';
+  let code = null;
+  try {
+    code = await decodeBarcodeFromFile(file);
+  } catch (err) {
+    log.warn('barcode decode failed:', err.message);
+  } finally {
+    els.barcodeScan.textContent = 'Scan barcode';
+    if (draft) renderBarcodes();
+  }
+  if (!draft || draft.id !== forId) return;
+  if (!code) { toast('No barcode found. Try a closer, sharper photo or type the number.', 4000); return; }
+  if (addBarcode(code)) toast(`Barcode ${code} added`);
+});
+
+els.barcodeType.addEventListener('click', () => {
+  els.barcodeInput.hidden = false;
+  els.barcodeInput.focus();
+});
+function commitTypedBarcode() {
+  const code = els.barcodeInput.value.replace(/\D/g, '');
+  if (!code) return;
+  if (!isValidBarcode(code)) { toast('That barcode number isn’t valid. Check the digits.', 4000); return; }
+  if (addBarcode(code)) {
+    els.barcodeInput.value = '';
+    els.barcodeInput.hidden = true;
+  }
+}
+els.barcodeInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); commitTypedBarcode(); }
+});
+els.barcodeInput.addEventListener('blur', commitTypedBarcode);
+
 /* --- analysis --- */
 
 async function runAnalysis(entryId) {
@@ -732,6 +941,7 @@ async function runAnalysis(entryId) {
   }
   if (draft && draft.id === entryId) {
     draft.analysis = result;
+    draft.analysisDirty = false; // a fresh estimate replaces any edits
     renderAiBox();
   }
   await renderLog();
@@ -740,6 +950,7 @@ async function runAnalysis(entryId) {
 els.analyzeBtn.addEventListener('click', () => {
   if (!draft || draft.mode === 'new') return;
   const id = draft.id;
+  draft.analysisDirty = false; // the new estimate replaces any unsaved edits
   runAnalysis(id);
   renderAiBox();
 });
@@ -757,10 +968,13 @@ els.editorSave.addEventListener('click', async () => {
     timestamp: Number.isFinite(ts) ? ts : draft.timestamp,
     meal: draft.meal,
     tags: draft.tags,
+    barcodes: draft.barcodes,
     note: els.noteInput.value.trim(),
   };
   const isNew = draft.mode === 'new';
   const { imageBlob, thumbBlob } = draft;
+  const editedAnalysis = draft.analysisDirty ? draft.analysis : null;
+  const reestimate = draft.mode !== 'new' && draft.barcodesChanged;
   els.editorSave.disabled = true;
   els.editorSave.textContent = 'Saving…';
   try {
@@ -769,10 +983,15 @@ els.editorSave.addEventListener('click', async () => {
       await FoodAPI.createEntry(record, imageBlob, thumbBlob);
     } else {
       await FoodAPI.updateEntry(record);
+      // Skip when an estimate is running: it would race the fresh result.
+      if (editedAnalysis && !reestimate && !analyzing.has(record.id)) {
+        await FoodAPI.saveAnalysis(record.id, editedAnalysis);
+      }
     }
     if (draft?.id === record.id) closeEditor();
-    toast(isNew ? 'Meal saved. Estimating calories…' : 'Meal saved');
-    if (isNew) runAnalysis(record.id); // fire-and-forget; card updates when done
+    toast(isNew || reestimate ? 'Meal saved. Estimating calories…' : 'Meal saved');
+    // fire-and-forget; card updates when done
+    if (isNew || reestimate) runAnalysis(record.id);
     await renderLog();
   } catch (err) {
     log.error(err);
