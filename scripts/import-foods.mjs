@@ -7,16 +7,21 @@
  *   usda <fndds_dir> <sr_legacy_dir>   FoodData Central CSV folders (food.csv, food_nutrient.csv)
  *   indb <INDB.xlsx> [sheet name]      Indian Nutrient Databank workbook (first sheet by default)
  *   ifct <compositions.csv>            IFCT 2017 compositions CSV
+ *   off <products.csv.gz>              Open Food Facts dump; keeps products sold in India
  *
  * Data files are downloaded separately and must never be committed.
  */
 import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { createGunzip } from 'node:zlib';
+import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { upsertFoods } from './lib/upload.mjs';
 import { buildUsdaRows } from './sources/usda.mjs';
 import { buildIndbRows, INDB_COLUMNS } from './sources/indb.mjs';
 import { buildIfctRows, IFCT_COLUMNS } from './sources/ifct.mjs';
-import { parseCsv, rowsToObjects } from './lib/csv.mjs';
+import { parseCsv, rowsToObjects, columnIndex } from './lib/csv.mjs';
+import { offRowFromTsv, OFF_COLUMNS } from './sources/off.mjs';
 
 function env() {
   const url = process.env.SUPABASE_URL;
@@ -75,7 +80,31 @@ async function importIfct([file]) {
   console.log(`ifct: ${await upsertFoods(buildIfctRows(records), opts)} rows`);
 }
 
-const COMMANDS = { usda: importUsda, indb: importIndb, ifct: importIfct };
+async function importOff([file]) {
+  if (!file) throw new Error('usage: off <en.openfoodfacts.org.products.csv.gz>');
+  const opts = env();
+  const lines = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  let idx = null;
+  let seen = 0;
+  let kept = 0;
+  const codes = new Set();
+  let batch = [];
+  for await (const line of lines) {
+    const fields = line.split('\t');
+    if (!idx) { idx = columnIndex(fields, OFF_COLUMNS, 'Open Food Facts'); continue; }
+    if (++seen % 100000 === 0) console.log(`  ${seen} lines, ${kept} kept`);
+    const row = offRowFromTsv(fields, idx);
+    if (!row || codes.has(row.id)) continue;
+    codes.add(row.id);
+    batch.push(row);
+    kept++;
+    if (batch.length >= 500) { await upsertFoods(batch, opts); batch = []; }
+  }
+  if (batch.length) await upsertFoods(batch, opts);
+  console.log(`off: ${kept} rows (from ${seen} products)`);
+}
+
+const COMMANDS = { usda: importUsda, indb: importIndb, ifct: importIfct, off: importOff };
 
 const [cmd, ...args] = process.argv.slice(2);
 if (!COMMANDS[cmd]) {
