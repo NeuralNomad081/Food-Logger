@@ -9,8 +9,9 @@
  */
 import { handleSchedule } from '@vercel/schedules';
 import { reviewDay } from './_review.js';
+import { hevyAllowed, workoutsSince, syncActivity, syncFromDay } from './_hevy.js';
 import {
-  newRid, makeLogger, missingEnv, serviceClient, validTimeZone, localDate, localHour,
+  newRid, makeLogger, missingEnv, serviceClient, validTimeZone, localDate, localHour, dayBounds,
 } from './_shared.js';
 
 const REVIEW_HOUR = 23;
@@ -52,6 +53,15 @@ export const POST = handleSchedule(async metadata => {
     const { data: existing } = await supabase
       .from('day_reviews').select('trigger').eq('user_id', user.id).eq('day', day).maybeSingle();
     if (existing?.trigger === 'nightly') continue;
+    if (hevyAllowed(user)) {
+      try {
+        const fromDay = await syncFromDay(supabase, user, day);
+        const raw = await workoutsSince(new Date(dayBounds(fromDay, tz)[0]), log);
+        await syncActivity(supabase, user, raw, fromDay, log);
+      } catch (err) {
+        log.error('activity sync failed', { user: user.id.slice(0, 8), detail: err.message });
+      }
+    }
     try {
       const r = await reviewDay(supabase, {
         userId: user.id, day, tz, metadata: user.user_metadata, trigger: 'nightly', log,

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeWorkout, hevyAllowed } from '../pwa/api/_hevy.js';
+import {
+  summarizeWorkout, hevyAllowed, workoutKind, estimateBurn, groupByDay, addDaysKey,
+} from '../pwa/api/_hevy.js';
 
 const workout = {
   id: 'w1',
@@ -58,4 +60,47 @@ test('hevyAllowed: only the configured email, only with a key', () => {
   } finally {
     process.env = env;
   }
+});
+
+test('workoutKind: weighted sets are strength, duration/distance-only are cardio', () => {
+  assert.equal(workoutKind(workout), 'strength');
+  const run = { exercises: [{ sets: [
+    { type: 'warmup', weight_kg: 20, reps: 5 },
+    { type: 'normal', distance_meters: 5000, duration_seconds: 1500 },
+    { type: 'normal', duration_seconds: 600 },
+  ] }] };
+  assert.equal(workoutKind(run), 'cardio');
+  assert.equal(workoutKind({ exercises: [] }), 'strength');
+});
+
+test('estimateBurn: net MET, 180 min cap, weight fallback', () => {
+  assert.equal(estimateBurn(60, 'strength', 80), 320);
+  assert.equal(estimateBurn(60, 'cardio', 80), 480);
+  assert.equal(estimateBurn(300, 'strength', 80), 960);
+  assert.equal(estimateBurn(60, 'strength', undefined), 280);
+  assert.equal(estimateBurn(60, 'strength', 10), 280);
+});
+
+test('addDaysKey: UTC day arithmetic', () => {
+  assert.equal(addDaysKey('2026-12-09', -3), '2026-12-06');
+  assert.equal(addDaysKey('2026-12-30', 3), '2027-01-02');
+});
+
+test('groupByDay: uses start_time in tz and sums per day', () => {
+  const mk = (id, start, end) => ({ id, title: id, start_time: start, end_time: end, exercises: [
+    { sets: [{ type: 'normal', weight_kg: 50, reps: 5 }] }] });
+  const raw = [
+    mk('a', '2026-12-09T19:00:00Z', '2026-12-09T20:00:00Z'),
+    mk('b', '2026-12-09T21:00:00Z', '2026-12-09T21:30:00Z'),
+  ];
+  const ist = groupByDay(raw, 'Asia/Kolkata', 80);
+  assert.deepEqual([...ist.keys()], ['2026-12-10']);
+  const g = ist.get('2026-12-10');
+  assert.equal(g.minutes, 90);
+  assert.equal(g.burn_kcal, 320 + 160);
+  assert.equal(g.workouts.length, 2);
+  assert.deepEqual(Object.keys(g.workouts[0]).sort(),
+    ['burn_kcal', 'id', 'kind', 'minutes', 'start_time', 'title']);
+  const utc = groupByDay(raw, 'UTC', 80);
+  assert.deepEqual([...utc.keys()], ['2026-12-09']);
 });
