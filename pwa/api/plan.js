@@ -60,17 +60,21 @@ export default async function handler(req, res) {
   const action = req.body?.action;
   log.info('request', { user: user.id.slice(0, 8), action });
 
-  let system, prompt, maxTokens;
+  let system, prompt, maxTokens, contextLines = [];
   if (action === 'generate') {
     const n = Math.min(MAX_DAYS, Math.max(1, Math.round(Number(req.body?.days)) || 1));
     const labels = n === 7 ? WEEKDAYS : Array.from({ length: n }, (_, i) => `Day ${i + 1}`);
     system = GENERATE;
-    prompt = [
+    contextLines = [
       `Person: ${describeProfile(meta.profile)}`,
       `Daily targets: ${targetsLine(meta.goals)}`,
-      `Write ${n} day${n > 1 ? 's' : ''}, labelled: ${labels.join(', ')}.`,
       req.body?.notes ? `Their notes: ${String(req.body.notes).slice(0, 500)}` : null,
-    ].filter(Boolean).join('\n');
+    ].filter(Boolean);
+    prompt = [
+      ...contextLines.slice(0, 2),
+      `Write ${n} day${n > 1 ? 's' : ''}, labelled: ${labels.join(', ')}.`,
+      ...contextLines.slice(2),
+    ].join('\n');
     maxTokens = 1800 * n + 500;
   } else if (action === 'estimate') {
     const days = (Array.isArray(req.body?.days) ? req.body.days : []).slice(0, MAX_DAYS);
@@ -99,11 +103,10 @@ export default async function handler(req, res) {
       let retried = 0;
       if (missed.length) {
         try {
-          const header = prompt.split('\n').slice(0, 2);
           const again = await groqJSON({
             system,
             user: retryPrompt(missed.map(i => ({ label: days[i].label, ...dayTotalsOf(days[i]) })), target,
-              [...header, 'These days missed the targets. Rewrite only them, same labels:']),
+              [...contextLines, 'These days missed the targets. Rewrite only them, same labels:']),
             maxTokens: 1800 * missed.length + 500, temperature: 0.4, log,
           });
           const redone = normalizeDays(again.data.days);

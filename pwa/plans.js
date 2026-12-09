@@ -99,6 +99,14 @@ export function fitDayToTarget(day, target) {
   return { day: fitted, scale: s, needsRetry, off };
 }
 
+// Text for the amber line under a day that missed the target after fitting.
+export function offLabel(off) {
+  const protein = off.protein_g < 0 ? Math.abs(off.protein_g) : 0;
+  if (Math.abs(off.calories) <= FIT_TOLERANCE * 100) return `This day is ${protein} % under protein target`;
+  return `This day is ${Math.abs(off.calories)} % ${off.calories < 0 ? 'under' : 'over'} target`
+    + (protein ? `, protein ${off.protein_g} %` : '');
+}
+
 // Retry prompt for days that still missed after fitting. `missed` is
 // [{ label, calories, protein_g }] (the totals the model produced).
 export function retryPrompt(missed, target, headerLines = []) {

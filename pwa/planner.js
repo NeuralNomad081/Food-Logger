@@ -52,11 +52,7 @@ function dayTotalsBlock(day) {
     ]),
   ])];
   if (goals.calories) nodes.push(bar('day-bar', t.calories, goals.calories));
-  if (day.off) {
-    const o = day.off;
-    nodes.push(el('p', 'plan-off', `This day is ${Math.abs(o.calories)} % ${o.calories < 0 ? 'under' : 'over'} target`
-      + (o.protein_g ? `, protein ${o.protein_g} %` : '')));
-  }
+  if (day.off) nodes.push(el('p', 'plan-off', offLabel(day.off)));
   nodes.push(el('div', 'day-macros', [['protein_g', 'Protein'], ['carbs_g', 'Carbs'], ['fat_g', 'Fat']].map(([k, name]) =>
     el('div', 'macro', [
       el('span', 'macro-name', name),
