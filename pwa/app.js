@@ -235,6 +235,7 @@ function setTab(tab, animate = true) {
     if (location.hash.slice(1) !== tab) history.replaceState(null, '', `#${tab}`);
     window.scrollTo(0, 0);
     renderTab();
+    syncGhostClock();
   };
   if (animate && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     document.startViewTransition(swap);
@@ -421,6 +422,7 @@ function resetSignedOutUI() {
   habitsCache = { entries: null, day: null, habits: null };
   resetPlans();
   lastReplay = null;
+  syncGhostClock(); // session is gone: stops the clock
   thumbUrlCache = new Map();
   $('today-body').innerHTML = '';
   $('progress-body').innerHTML = '';
@@ -778,17 +780,22 @@ function slotHandlers() {
 
 // Swap only the slot rows (keeps the gauge from replaying its animation).
 function redrawSlots() {
-  if (currentTab !== 'today') return;
+  if (!lastReplay || currentTab !== 'today') return;
   const old = $('today-body').querySelector('.slots');
   if (!old) { renderTodayTab(); return; }
-  old.replaceWith(slotsView(buildTodaySlots(), { goals: lastReplay.today.goals, ...slotHandlers() }));
+  const slots = buildTodaySlots();
+  ghostSig = ghostSignature(slots);
+  old.replaceWith(slotsView(slots, { goals: lastReplay.today.goals, ...slotHandlers() }));
 }
 
 function renderTodayTab() {
   if (!lastReplay) return;
+  const slots = buildTodaySlots();
+  ghostSig = ghostSignature(slots);
+  syncGhostClock();
   renderToday($('today-body'), {
     r: lastReplay,
-    slots: buildTodaySlots(),
+    slots,
     ...slotHandlers(),
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
@@ -876,13 +883,32 @@ async function checkCelebrations() {
 // Back in the app on a new day: yesterday may have just become a flame.
 let lastVisibleDay = localDayKey();
 document.addEventListener('visibilitychange', () => {
+  syncGhostClock();
   if (document.visibilityState !== 'visible' || !session) return;
   const today = localDayKey();
   if (today !== lastVisibleDay) {
     lastVisibleDay = today;
     refresh();
+  } else {
+    redrawSlots(); // a ghost meal may have come due while the app was hidden
   }
 });
+
+// Ghost meals come due by the clock: while Today is on screen, check once a
+// minute and redraw the slot rows only when the set of ghosts changed.
+let ghostClock = null;
+let ghostSig = '';
+const ghostSignature = slots => slots.map(s => (s.ghost ? `${s.slot}:${s.ghost.kind}` : '')).join('|');
+function syncGhostClock() {
+  const want = document.visibilityState === 'visible' && session && currentTab === 'today';
+  if (!want) { clearInterval(ghostClock); ghostClock = null; return; }
+  if (ghostClock) return;
+  ghostClock = setInterval(() => {
+    if (!lastReplay || currentTab !== 'today') return;
+    if (lastReplay.today.key !== localDayKey()) { refresh(); return; }
+    if (ghostSignature(buildTodaySlots()) !== ghostSig) redrawSlots();
+  }, 60 * 1000);
+}
 
 /* ---------- daily totals ---------- */
 
