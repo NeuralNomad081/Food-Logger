@@ -742,6 +742,24 @@ async function openLightbox(imagePath) {
 }
 els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 
+// Escape closes the topmost sheet or editor, the same way its Cancel button does.
+// Ordered by z-index, highest first.
+const ESC_CLOSERS = [
+  ['lightbox', () => { els.lightbox.hidden = true; }],
+  ['goals-sheet', () => $('goals-cancel').click()],
+  ['source-sheet', () => $('source-cancel').click()],
+  ['plan-source-sheet', () => $('plan-new-cancel').click()],
+  ['profile-sheet', () => $('profile-close').click()],
+  ['calc', () => $('calc-cancel').click()],
+  ['plan-editor', () => $('plan-editor-cancel').click()],
+  ['editor', () => $('editor-cancel').click()],
+];
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const hit = ESC_CLOSERS.find(([id]) => !$(id).hidden);
+  if (hit) { e.preventDefault(); hit[1](); }
+});
+
 /* ---------- capture flow ---------- */
 
 els.addBtn.addEventListener('click', () => { els.sourceSheet.hidden = false; });
