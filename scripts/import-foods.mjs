@@ -5,6 +5,8 @@
  *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/import-foods.mjs <source> <paths...>
  *
  *   usda <fndds_dir> <sr_legacy_dir>   FoodData Central CSV folders (food.csv, food_nutrient.csv)
+ *   indb <INDB.xlsx> [sheet name]      Indian Nutrient Databank workbook (first sheet by default)
+ *   ifct <compositions.csv>            IFCT 2017 compositions CSV
  *
  * Data files are downloaded separately and must never be committed.
  */
@@ -12,6 +14,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { upsertFoods } from './lib/upload.mjs';
 import { buildUsdaRows } from './sources/usda.mjs';
+import { buildIndbRows, INDB_COLUMNS } from './sources/indb.mjs';
+import { buildIfctRows, IFCT_COLUMNS } from './sources/ifct.mjs';
+import { parseCsv, rowsToObjects } from './lib/csv.mjs';
 
 function env() {
   const url = process.env.SUPABASE_URL;
@@ -33,7 +38,44 @@ async function importUsda([fnddsDir, srDir]) {
   }
 }
 
-const COMMANDS = { usda: importUsda };
+// Fail loudly when the file's headers don't match the expected names,
+// listing what the file has so the column map can be corrected.
+function requireColumns(records, cols, label) {
+  const have = Object.keys(records[0] || {});
+  const missing = ['id', 'name', 'calories', 'protein_g', 'carbs_g', 'fat_g']
+    .map(k => cols[k]).filter(h => !have.includes(h));
+  if (missing.length) throw new Error(`${label}: missing columns ${missing.join(', ')}. File has: ${have.join(', ')}`);
+}
+
+function cellValue(v) {
+  if (v && typeof v === 'object') return v.result ?? v.text ?? v.richText?.map(t => t.text).join('') ?? '';
+  return v ?? '';
+}
+
+async function importIndb([file, sheetName]) {
+  if (!file) throw new Error('usage: indb <INDB.xlsx> [sheet name]');
+  const opts = env();
+  const { default: ExcelJS } = await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(file);
+  const ws = sheetName ? wb.getWorksheet(sheetName) : wb.worksheets[0];
+  if (!ws) throw new Error(`no worksheet ${sheetName ?? '(first)'}; have: ${wb.worksheets.map(w => w.name).join(', ')}`);
+  const grid = [];
+  ws.eachRow(row => grid.push(row.values.slice(1).map(cellValue)));
+  const records = rowsToObjects(grid.map(r => r.map(v => String(v).trim())));
+  requireColumns(records, INDB_COLUMNS, 'INDB');
+  console.log(`indb: ${await upsertFoods(buildIndbRows(records), opts)} rows`);
+}
+
+async function importIfct([file]) {
+  if (!file) throw new Error('usage: ifct <compositions.csv>');
+  const opts = env();
+  const records = rowsToObjects(parseCsv(await readFile(file, 'utf8')));
+  requireColumns(records, IFCT_COLUMNS, 'IFCT');
+  console.log(`ifct: ${await upsertFoods(buildIfctRows(records), opts)} rows`);
+}
+
+const COMMANDS = { usda: importUsda, indb: importIndb, ifct: importIfct };
 
 const [cmd, ...args] = process.argv.slice(2);
 if (!COMMANDS[cmd]) {
