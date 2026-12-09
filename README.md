@@ -9,7 +9,7 @@ Mobile-first PWA: snap a photo of your meal, tag it, and AI estimates calories &
 -   **Frontend**: zero-build vanilla JS PWA (installable, offline shell)
 -   **Database & Auth**: Supabase (Postgres + Storage + email magic link, RLS per user)
 -   **Compute**: Vercel (static hosting + `api/analyze` serverless function)
--   **AI**: Groq — Llama-4 Scout vision for nutrition estimates
+-   **AI**: Groq — Qwen 3.8 vision for nutrition estimates
 -   Schema: [`supabase/schema.sql`](supabase/schema.sql)
 
 ## Repository layout

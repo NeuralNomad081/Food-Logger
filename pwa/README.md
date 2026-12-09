@@ -5,7 +5,7 @@ Zero-build PWA. Snap meal photo → tag it → Groq vision estimates calories/ma
 **Stack**
 - **Supabase** — Postgres (entries), Storage (private `meals` bucket), Auth (email magic link / OTP)
 - **Vercel** — static hosting + `api/analyze` serverless function
-- **Groq** — Llama-4 Scout vision model for nutrition estimates (key never leaves server)
+- **Groq** — Qwen 3.8 vision model for nutrition estimates (key never leaves server)
 
 All user data isolated per account via Row Level Security; images in per-user storage folders with matching policies.
 
@@ -61,7 +61,7 @@ Then in Vercel dashboard → Project → **Settings → Environment Variables**,
 | `SUPABASE_URL` | `https://<ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → `service_role` (secret!) |
 | `GROQ_API_KEY` | from Groq console |
-| `GROQ_MODEL` | *(optional)* default `meta-llama/llama-4-scout-17b-16e-instruct` |
+| `GROQ_MODEL` | *(optional)* default `qwen/qwen3.8-27b` |
 
 Redeploy after adding env vars (`vercel --prod`).
 

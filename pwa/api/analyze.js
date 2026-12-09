@@ -14,13 +14,13 @@
  *   SUPABASE_SERVICE_ROLE_KEY   — service role (server only, bypasses RLS)
  *   GROQ_API_KEY
  * Optional:
- *   GROQ_MODEL                  — default meta-llama/llama-4-scout-17b-16e-instruct
+ *   GROQ_MODEL                  — default qwen/qwen3.8-27b
  */
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const DEFAULT_MODEL = 'meta-llama/llama-4-scout-17b-16e-instruct';
+const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 
 const PROMPT = `You are a nutritionist estimating a meal from a photo.
 The user may provide their own tags and note about the meal — trust them for identifying foods, use the photo for portion size.
