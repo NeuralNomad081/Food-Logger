@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fitDayToTarget, dayTotalsOf, retryPrompt, normalizeDays } from '../pwa/plans.js';
+import { fitDayToTarget, dayTotalsOf, retryPrompt, normalizeDays, offLabel } from '../pwa/plans.js';
 
 const item = (kcal, p, q = '1 katori (150 g)') => ({ name: 'dal', quantity: q, calories: kcal, protein_g: p, carbs_g: 10, fat_g: 5 });
 const day = (...items) => ({ label: 'Monday', meals: [{ slot: 'lunch', name: 'Lunch', items }] });
@@ -47,4 +47,13 @@ test('normalizeDays keeps a valid off and drops a malformed one', () => {
   const out = normalizeDays([raw({ off: { calories: -4, protein_g: 0 } }), raw({ off: { calories: 'x' } })]);
   assert.deepEqual(out[0].off, { calories: -4, protein_g: 0 });
   assert.equal(out[1].off, undefined);
+});
+test('offLabel: calorie miss under, with protein under', () => {
+  assert.equal(offLabel({ calories: -40, protein_g: -20 }), 'This day is 40 % under target, protein -20 %');
+});
+test('offLabel: protein-only miss shows only protein', () => {
+  assert.equal(offLabel({ calories: 0, protein_g: -20 }), 'This day is 20 % under protein target');
+});
+test('offLabel: calorie miss with protein over omits protein', () => {
+  assert.equal(offLabel({ calories: 12, protein_g: 5 }), 'This day is 12 % over target');
 });

@@ -8,7 +8,7 @@ import { createLogger } from './logger.js';
 import { $, el, fmt, toast, bar, localDayKey, segmented } from './ui.js';
 import { describeProfile } from './goals.js';
 import {
-  SLOTS, SLOT_LABEL, WEEKDAYS, mealTotals, dayTotalsOf, planDayIndex,
+  SLOTS, SLOT_LABEL, WEEKDAYS, mealTotals, dayTotalsOf, planDayIndex, offLabel,
 } from './plans.js';
 
 const log = createLogger('plan');
