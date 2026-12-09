@@ -1174,6 +1174,20 @@ button:active:not(:disabled) { transform: scale(.96); }
 .empty-card { display: flex; flex-direction: column; gap: 12px; }
 .empty-card .secondary-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 
+/* training card (Hevy workouts) */
+.training-card .gauge-head .muted { font-size: var(--fs-sm); }
+.training-card > .muted { margin-top: 8px; font-size: var(--fs-sm); }
+.workouts { list-style: none; margin-top: 10px; display: flex; flex-direction: column; }
+.workout { padding: 10px 0; border-top: 1px solid var(--line); }
+.workout:first-child { border-top: 0; padding-top: 4px; }
+.workout-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.workout-title { font-weight: 700; }
+.workout.today .workout-title { color: var(--basil); }
+.workout-when, .workout-stats { font-size: var(--fs-sm); }
+.workout-ex { list-style: none; margin-top: 8px; padding: 8px 12px; border-radius: var(--r-md); background: var(--wash); display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.workout-ex li { display: flex; justify-content: space-between; gap: 12px; }
+.workout-ex li .muted { white-space: nowrap; }
+
 /* meal cards (Today and Diary) */
 .meals { list-style: none; margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .meal {

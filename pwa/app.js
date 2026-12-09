@@ -9,7 +9,7 @@ import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, renderProgress, flower, icon, setFlowerPhoto } from './screens.js';
+import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -74,6 +74,10 @@ let currentTab = tabFromHash();
 let goalHistory = [];
 let gameSeenServer = null;
 let lastReplay = null;
+// Hevy workouts for the Training card. enabled stays null until the server
+// answers; false (any account but the one Hevy is wired to) hides the card.
+let hevy = { enabled: null, workouts: null, at: 0, loading: false };
+const HEVY_TTL_MS = 5 * 60 * 1000;
 let thumbUrlCache = new Map();
 
 // Editor state: null when closed.
@@ -393,6 +397,7 @@ function resetSignedOutUI() {
   $('progress-body').innerHTML = '';
   $('overlay-root').innerHTML = '';
   afterSignInDone = false;
+  hevy = { enabled: null, workouts: null, at: 0, loading: false };
   resetDiary();
   $('diary-day').innerHTML = '';
   $('plan-body').innerHTML = '';
@@ -436,6 +441,35 @@ async function refresh() {
   thumbUrlCache = await FoodAPI.signUrls(todays.map(e => e.thumbPath).filter(Boolean)).catch(() => new Map());
   renderTab();
   checkCelebrations();
+  loadWorkouts();
+}
+
+// Put the Training card into the drawn Today screen without redrawing it
+// (a full redraw would replay the gauge animation).
+function placeTrainingCard() {
+  const root = $('today-body');
+  const card = trainingCard(hevy.workouts, lastReplay.today.key);
+  const old = root.querySelector('.training-card');
+  if (old) old.replaceWith(card);
+  else root.querySelector('.section-head')?.before(card);
+}
+
+// Fetch recent Hevy workouts in the background, at most every 5 minutes.
+async function loadWorkouts() {
+  if (hevy.enabled === false || hevy.loading || Date.now() - hevy.at < HEVY_TTL_MS) return;
+  hevy.loading = true;
+  try {
+    const out = await FoodAPI.hevyWorkouts(7);
+    hevy.enabled = Boolean(out.enabled);
+    hevy.workouts = out.enabled ? out.workouts || [] : null;
+    hevy.at = Date.now();
+    log.debug('hevy', hevy.enabled ? `${hevy.workouts.length} workouts` : 'not enabled');
+    if (hevy.workouts && lastReplay) placeTrainingCard();
+  } catch (err) {
+    log.warn('could not load Hevy workouts:', err.message);
+  } finally {
+    hevy.loading = false;
+  }
 }
 
 function renderHeader(prevStatus) {
@@ -470,6 +504,7 @@ function renderTodayTab() {
     mealRow,
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
+    workouts: hevy.workouts,
   });
 }
 

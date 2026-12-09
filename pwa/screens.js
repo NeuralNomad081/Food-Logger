@@ -159,7 +159,44 @@ function streakCard(r) {
   ]);
 }
 
-export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal }) {
+// Hevy workouts from the last week (only for the account Hevy is wired to).
+export function trainingCard(workouts, todayKey) {
+  const head = el('div', 'gauge-head', [
+    el('h3', 'card-title', 'Training'),
+    el('span', 'muted', workouts.length ? `${workouts.length} this week` : 'via Hevy'),
+  ]);
+  if (!workouts.length) {
+    return el('section', 'card training-card', [head, el('p', 'muted', 'No workouts logged in Hevy this week.')]);
+  }
+  const list = el('ul', 'workouts');
+  for (const w of workouts) {
+    const t = Date.parse(w.start_time);
+    const isToday = localDayKey(t) === todayKey;
+    const when = isToday ? 'Today' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    const stats = [
+      w.duration_min ? `${w.duration_min} min` : null,
+      `${w.sets} sets`,
+      w.volume_kg ? `${fmt(w.volume_kg)} kg` : null,
+    ].filter(Boolean).join(' · ');
+    const row = el('li', `workout${isToday ? ' today' : ''}`, [
+      el('div', 'workout-head', [
+        el('span', 'workout-title', w.title),
+        el('span', 'workout-when muted', when),
+      ]),
+      el('p', 'workout-stats muted', stats),
+    ]);
+    if (isToday && w.exercises.length) {
+      row.appendChild(el('ul', 'workout-ex', w.exercises.map(ex => el('li', null, [
+        el('span', null, ex.title),
+        el('span', 'muted', [`${ex.sets} ${ex.sets === 1 ? 'set' : 'sets'}`, ex.best].filter(Boolean).join(' · ')),
+      ]))));
+    }
+    list.appendChild(row);
+  }
+  return el('section', 'card training-card', [head, list]);
+}
+
+export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal, workouts }) {
   const now = new Date();
   const nodes = [
     el('header', 'today-head', [
@@ -190,6 +227,7 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
     ]));
     nodes.push(streakCard(r));
   }
+  if (workouts) nodes.push(trainingCard(workouts, r.today.key));
 
   const list = el('ol', 'meals');
   for (const e of [...entries].reverse()) list.appendChild(mealRow(e, thumbUrls.get(e.thumbPath)));

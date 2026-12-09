@@ -63,6 +63,8 @@ Then in Vercel dashboard → Project → **Settings → Environment Variables**,
 | `GROQ_API_KEY` | from Groq console |
 | `GROQ_MODEL` | *(optional)* default `qwen/qwen3.8-27b` |
 | `GROQ_TEXT_MODEL` | *(optional)* model for day reviews and meal plans; defaults to `GROQ_MODEL` |
+| `HEVY_API_KEY` | *(optional)* Hevy API key ([developers.hevy.com](https://developers.hevy.com) → API key; needs Hevy Pro) |
+| `HEVY_ALLOWED_EMAIL` | *(optional)* the one account that sees Hevy workouts; required with `HEVY_API_KEY` |
 
 Redeploy after adding env vars (`vercel --prod`).
 
@@ -89,6 +91,7 @@ Browser (PWA)
        if nothing matches) → per-100 g × grams → writes entries.analysis
  ├── POST /api/review   — AI review of one local day → day_reviews
  ├── POST /api/plan     — AI meal plan: generate from goals, or estimate a typed plan
+ ├── POST /api/hevy     — last week's Hevy workouts, summarized; only for HEVY_ALLOWED_EMAIL
  └── nightly-review     — private function on a Vercel Schedule (hourly);
                           reviews each user whose local time is 11 PM
 ```
@@ -102,6 +105,7 @@ Browser (PWA)
 - **Goal calculator** ("Calculate from my details" in the Daily goals sheet, [goals.js](goals.js)): Mifflin-St Jeor (or Katch-McArdle with body fat %) × activity, a deficit or surplus as % of body weight per week, protein 1.2–2.2 g/kg by goal and training, fat ~27 %, carbs the rest, fibre 14 g/1000 kcal. Sources are in the file header. Saves `user_metadata.profile` and `user_metadata.goals`.
 - **Day review**: at 11 PM local time (from `user_metadata.tz`, saved by the app on sign-in) the `nightly-review` schedule scores the day 1–10 with AI, against the goals, profile and active meal plan. Improvements are listed only when the score is below 8. On Hobby a run can start up to 15 minutes late. If a night is missed, the app reviews yesterday when it next opens; "Review my day so far" runs one any time. Schedules are active in production only.
 - **Meal plans** ([planner.js](planner.js), [plans.js](plans.js)): "Create with AI" builds 1, 3 or 7 days for the goals and diet; "Write my own" turns typed meals into portions and macros. One plan is active at a time (`activate_meal_plan`); a 7-day plan maps to weekdays.
+- **Hevy workouts** ([api/hevy.js](api/hevy.js), [api/_hevy.js](api/_hevy.js)): a Training card on Today lists the last 7 days of workouts (duration, working sets, volume; today's workout shows each exercise's best set). It is wired to a single account: `HEVY_API_KEY` is that person's key, and the function answers `{enabled:false}` to anyone whose email isn't `HEVY_ALLOWED_EMAIL`, so the card never shows for them. Nothing is stored; workouts are fetched live (at most every 5 minutes per open app).
 - Export button downloads full JSON (metadata + images as data URLs).
 - Service worker caches app shell only — data always live. Bump `CACHE_VERSION` in [`sw.js`](sw.js) when shell files change.
 

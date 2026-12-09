@@ -306,6 +306,12 @@ export const FoodAPI = {
     return log.time(`plan ${body.action}`, () => this.callApi('/api/plan', body));
   },
 
+  // Recent Hevy workouts: { enabled: false } unless this account is the one
+  // Hevy is wired to (server-side check), else { enabled: true, workouts }.
+  async hevyWorkouts(days = 7) {
+    return log.time('hevy', () => this.callApi('/api/hevy', { days }));
+  },
+
   // POST JSON to one of our functions with the user's token.
   async callApi(path, body) {
     const session = await this.getSession();
