@@ -618,6 +618,18 @@ button { cursor: pointer; }
   font: inherit;
   text-align: right;
 }
+.barcode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.barcode-row .secondary-btn { margin-top: 0; }
+.barcode-row .secondary-btn:disabled,
+.barcode-row .text-btn:disabled { opacity: .5; cursor: default; }
+.barcode-chips { display: contents; }
+.barcode-input { flex: 1 1 100%; }
+.ai-hint { display: block; margin-bottom: 6px; color: var(--ink); }
 .ai-credits {
   margin-top: 10px;
   font-size: var(--fs-xs);

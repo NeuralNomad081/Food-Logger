@@ -1,7 +1,7 @@
 /*
  * Remote data layer — Supabase (Postgres + Storage + Auth).
  * Entry rows map to app objects:
- *   { id, timestamp(ms), meal, tags[], note, imagePath, thumbPath, analysis }
+ *   { id, timestamp(ms), meal, tags[], barcodes[], note, imagePath, thumbPath, analysis }
  */
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, isConfigured } from './config.js';
@@ -18,6 +18,7 @@ function rowToEntry(row) {
     timestamp: Date.parse(row.eaten_at),
     meal: row.meal,
     tags: row.tags || [],
+    barcodes: row.barcodes || [],
     note: row.note || '',
     imagePath: row.image_path,
     thumbPath: row.thumb_path,
@@ -137,6 +138,7 @@ export const FoodAPI = {
         meal: entry.meal,
         tags: entry.tags,
         note: entry.note,
+        barcodes: entry.barcodes || [],
         image_path: imagePath,
         thumb_path: thumbPath,
       }).select().single();
@@ -157,6 +159,7 @@ export const FoodAPI = {
         meal: entry.meal,
         tags: entry.tags,
         note: entry.note,
+        barcodes: entry.barcodes || [],
       }).eq('id', entry.id).select().single();
       assertOk(error, 'updateEntry:');
       return rowToEntry(data);
