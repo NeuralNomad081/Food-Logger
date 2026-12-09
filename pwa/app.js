@@ -8,10 +8,11 @@ import { $, el, fmt, toast, bar, localDayKey, addDays } from './ui.js';
 import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, openPlanEditor, renderEditor as refreshPlanEditor } from './planner.js';
+import { mountScene, unmountScene } from './scene3d.js';
 import { initOnboarding, openOnboarding, needsOnboarding, closeOnboardingSilently } from './onboarding.js';
 import { USUAL_BY_ACTIVITY } from './activity.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, cheatOptions } from './screens.js';
+import { renderToday, renderProgress, flower, icon, setFlowerPhoto, trainingCard, trainingTile, cheatCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -202,6 +203,7 @@ function showView(name) {
   const signedIn = name === 'app';
   els.setupView.hidden = name !== 'setup';
   els.authView.hidden = name !== 'auth';
+  if (name === 'auth') mountScene(els.authView); else unmountScene(els.authView);
   $('tabs').hidden = !signedIn;
   $('header-game').hidden = !signedIn;
   document.body.classList.toggle('signed-in', signedIn);
@@ -395,7 +397,7 @@ function resetSignedOutUI() {
   closeOnboardingSilently();
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('detail-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
   entriesCache = [];
   profile = null;
   currentTab = 'today';
@@ -501,14 +503,44 @@ async function refresh() {
   loadWorkouts();
 }
 
-// Put the Training card into the drawn Today screen without redrawing it
+// Put the Training tile into the drawn Today screen without redrawing it
 // (a full redraw would replay the gauge animation).
 function placeTrainingCard() {
   const root = $('today-body');
-  const card = trainingCard(hevy.workouts, lastReplay.today.key, lastReplay.sessionUsual);
-  const old = root.querySelector('.training-card');
-  if (old) old.replaceWith(card);
-  else root.querySelector('.section-head')?.before(card);
+  const tile = trainingTile(hevy.workouts, lastReplay.today.key, openTrainingDetail);
+  const old = root.querySelector('.glance-training');
+  if (old) { old.replaceWith(tile); return; }
+  let row = root.querySelector('.glance-row');
+  if (!row) {
+    row = el('div', 'glance-row');
+    root.querySelector('.section-head')?.before(row);
+  }
+  const cheat = row.querySelector('.glance-cheat');
+  if (cheat) cheat.before(tile); else row.append(tile);
+}
+
+/* ---------- detail sheet (full card behind a glance tile) ---------- */
+
+function openDetail(label, node) {
+  $('detail-sheet').querySelector('.sheet').setAttribute('aria-label', label);
+  $('detail-body').replaceChildren(node);
+  $('detail-sheet').hidden = false;
+}
+function closeDetail() { $('detail-sheet').hidden = true; }
+$('detail-close').addEventListener('click', closeDetail);
+$('detail-sheet').addEventListener('click', e => { if (e.target === $('detail-sheet')) closeDetail(); });
+
+function openTrainingDetail() {
+  if (!lastReplay) return;
+  openDetail('Training', trainingCard(hevy.workouts || [], lastReplay.today.key, lastReplay.sessionUsual));
+}
+
+function openCheatDetail() {
+  if (!lastReplay) return;
+  openDetail('Cheat days', cheatCard(lastReplay, {
+    onUse: () => { closeDetail(); openCheatSheet(); },
+    onCancel: day => { closeDetail(); cancelCheatDay(day); },
+  }));
 }
 
 // Fetch recent Hevy workouts in the background, at most every 5 minutes.
@@ -617,7 +649,10 @@ function renderTodayTab() {
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
     workouts: hevy.workouts,
-    sessionPlan: lastReplay.sessionUsual,
+    showCheat: activityRows.length > 0,
+    onStreak: () => setTab('progress'),
+    onTraining: openTrainingDetail,
+    onCheat: openCheatDetail,
   });
 }
 
@@ -626,8 +661,7 @@ function renderProgressTab() {
   renderProgress($('progress-body'), {
     r: { ...lastReplay, level: shownLevel() }, seen: readSeen(), entries: entriesCache,
     showCheat: activityRows.length > 0,
-    onUseCheat: openCheatSheet,
-    onCancelCheat: cancelCheatDay,
+    onCheat: openCheatDetail,
   });
 }
 
@@ -885,6 +919,7 @@ els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 const ESC_CLOSERS = [
   ['lightbox', () => { els.lightbox.hidden = true; }],
   ['cheat-sheet', closeCheatSheet],
+  ['detail-sheet', closeDetail],
   ['goals-sheet', () => $('goals-cancel').click()],
   ['source-sheet', () => $('source-cancel').click()],
   ['plan-source-sheet', () => $('plan-new-cancel').click()],

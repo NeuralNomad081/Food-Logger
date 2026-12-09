@@ -12,6 +12,7 @@ import { ACTIVITY, DIETS, calculateTargets } from './goals.js';
 import { icon } from './screens.js';
 import { countUp, confetti, reducedMotion } from './celebrate.js';
 import { USUAL_BY_ACTIVITY } from './activity.js';
+import { mountScene, setSceneStep, unmountScene } from './scene3d.js';
 
 const log = createLogger('onboarding');
 
@@ -96,8 +97,6 @@ function textInput(name, placeholder) {
 
 /* ---------- steps ---------- */
 
-const FOODS = ['🥗', '🍛', '🍳', '🥑', '🍎', '🍜'];
-
 const STEPS = [
   {
     id: 'welcome',
@@ -105,12 +104,6 @@ const STEPS = [
     render: () => [
       el('div', 'ob-hero', [
         el('div', 'ob-orb', [icon('i-spark')]),
-        ...FOODS.map((f, k) => {
-          const s = el('span', 'ob-food', f);
-          s.style.setProperty('--k', k);
-          s.setAttribute('aria-hidden', 'true');
-          return s;
-        }),
       ]),
       ...heading('Welcome to Food Logger',
         'Snap a photo of your meal and AI works out the calories and macros. First, a few quick questions so your targets fit you.'),
@@ -375,6 +368,7 @@ function render() {
   [...content.children].forEach((c, i) => c.style.setProperty('--i', i));
   body.replaceChildren(content);
   body.scrollTop = 0;
+  setSceneStep(root, state.step);
   step.after?.();
 
   const showTop = step.top !== false;
@@ -458,6 +452,7 @@ function close(wantPlan) {
   const done = () => {
     root.hidden = true;
     root.classList.remove('leaving');
+    unmountScene(root);
     $('ob-body').replaceChildren();
     document.documentElement.classList.remove('ob-open');
     state = null;
@@ -473,6 +468,7 @@ export function openOnboarding() {
   state = { step: 0, dir: 'fwd', p: { training: 'none' }, age: undefined, busy: false, wantPlan: false };
   document.documentElement.classList.add('ob-open');
   $('onboarding').hidden = false;
+  mountScene($('onboarding'));
   log.info('showing onboarding');
   render();
 }
@@ -480,6 +476,7 @@ export function openOnboarding() {
 export function closeOnboardingSilently() {
   if (!state) return;
   $('onboarding').hidden = true;
+  unmountScene($('onboarding'));
   document.documentElement.classList.remove('ob-open');
   state = null;
 }

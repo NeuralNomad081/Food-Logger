@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Food Logger</title>
   <meta name="description" content="A photo food diary with calorie and macro estimates">
-  <meta name="theme-color" content="#F2F3EE" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111613" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#E4EBD6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0D130B" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <script src="theme.js"></script>
 
@@ -20,10 +20,11 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400..700&family=Instrument+Sans:wght@400..700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="ambient" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
   <!-- Inline icon sprite: 24px stroke icons, inherit currentColor -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -45,6 +46,8 @@
       <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7.5 4.5h9v5a4.5 4.5 0 0 1-9 0zM7.5 6.5H4.5a3 3 0 0 0 3 4M16.5 6.5h3a3 3 0 0 1-3 4M12 14v3.5M8.5 20h7M9.5 17.5h5"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.75"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7.5 16.5 16.5 7.5M9 7.5h7.5V15"/></symbol>
+      <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M8.5 12h7M5.5 8v8M8.5 6.5v11M15.5 6.5v11M18.5 8v8M3.5 10.5v3M20.5 10.5v3"/></symbol>
       <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z"/></symbol>
       <symbol id="b-bite" viewBox="0 0 24 24"><path d="M15.5 4.6A8 8 0 1 0 19.4 8.5a2.4 2.4 0 0 1-2.6-2.6 2.4 2.4 0 0 1-1.3-1.3z"/><path d="M9 11.5h.01M12 15h.01M9.5 15.5h.01"/></symbol>
       <symbol id="b-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/></symbol>
@@ -200,6 +203,14 @@
       <p class="muted sheet-hint">Spends one cheat token and your bank. You still need to hit your protein.</p>
       <div id="cheat-options" class="cheat-options"></div>
       <button type="button" class="sheet-option cancel" id="cheat-cancel">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Detail sheet: the full card behind a glance tile (training, cheat days) -->
+  <div id="detail-sheet" class="sheet-backdrop" hidden>
+    <div class="sheet detail-sheet" role="dialog" aria-label="Details">
+      <div id="detail-body" class="detail-body"></div>
+      <button type="button" class="sheet-option cancel" id="detail-close">Close</button>
     </div>
   </div>
 

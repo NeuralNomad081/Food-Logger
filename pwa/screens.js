@@ -37,8 +37,8 @@ export function gauge(eaten, goal) {
   const fill = svg('path', { d: arc, class: `gauge-fill${over ? ' over' : ''}`, pathLength: '100', 'stroke-dasharray': '0 100' });
   const art = svg('svg', { viewBox: '0 0 200 160', class: 'gauge-art', 'aria-hidden': 'true' }, [
     svg('defs', {}, [svg('linearGradient', { id: 'gauge-grad', x1: '0', x2: '1', y1: '0', y2: '0' }, [
-      svg('stop', { offset: '0', 'stop-color': 'var(--turmeric)' }),
-      svg('stop', { offset: '1', 'stop-color': 'var(--flame)' }),
+      svg('stop', { offset: '0', 'stop-color': 'var(--basil-bright)' }),
+      svg('stop', { offset: '1', 'stop-color': 'var(--basil)' }),
     ])]),
     svg('path', { d: arc, class: 'gauge-track', pathLength: '100' }),
     fill,
@@ -146,22 +146,53 @@ function greeting(now = new Date()) {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-function streakCard(r) {
-  const s = r.today.status;
-  let line;
-  if (s === 'on_track') line = `You're on track. Keep it up and you'll wake up to a ${r.streak + 1}-day streak.`;
-  else if (s === 'over') line = r.freezes ? 'Over today. A streak freeze will cover it.' : 'Over today. Tomorrow is a fresh start.';
-  else if (s === 'cheat') line = "Cheat day. Enjoy it, your streak is safe as long as protein is met.";
-  else if (s === 'needs_fix') line = 'A meal still needs an estimate before today can count.';
-  else line = `Hit your goals today to make it ${r.streak + 1}.`;
-  return el('section', `card streak-card${r.streak ? '' : ' cold'}`, [
-    el('div', 'streak-flame', [icon('i-flame', 'icon big-flame'), el('span', 'streak-num', String(r.streak))]),
-    el('div', 'streak-text', [
-      el('p', 'streak-title', r.streak === 1 ? '1-day streak' : `${r.streak}-day streak`),
-      el('p', 'muted', line),
-    ]),
-    freezeChips(r.freezes),
+/* ---------- glance tiles ----------
+ * Small tappable summaries that keep Today short. Each opens its full
+ * detail: a sheet (training, cheat days) or a tab (streak -> Progress). */
+
+function glanceTile(cls, { art, value, label, aria, onClick }) {
+  const b = el('button', `glance ${cls}`, [
+    el('span', 'glance-art', [art]),
+    el('span', 'glance-go', [icon('i-arrow')]),
+    el('strong', 'glance-value', value),
+    el('span', 'glance-label', label),
   ]);
+  b.type = 'button';
+  b.setAttribute('aria-label', aria);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+export function streakTile(r, onClick) {
+  return glanceTile(`glance-streak${r.streak ? '' : ' cold'}`, {
+    art: icon('i-flame'),
+    value: String(r.streak),
+    label: 'day streak',
+    aria: `${r.streak}-day streak. Open progress`,
+    onClick,
+  });
+}
+
+export function trainingTile(workouts, todayKey, onClick) {
+  const today = workouts.find(w => localDayKey(Date.parse(w.start_time)) === todayKey);
+  return glanceTile('glance-training', {
+    art: icon('i-dumbbell'),
+    value: today ? (today.duration_min ? `${today.duration_min} min` : 'Done') : String(workouts.length),
+    label: today ? today.title : workouts.length === 1 ? 'workout this week' : 'workouts this week',
+    aria: `Training: ${today ? `${today.title} today` : `${workouts.length} workouts this week`}. Show workouts`,
+    onClick,
+  });
+}
+
+export function cheatTile(r, onClick, wide = false) {
+  const planned = (r.cheatPlan || []).find(p => p.day === r.today.key && p.valid);
+  return glanceTile(`glance-cheat${wide ? ' wide' : ''}`, {
+    art: icon('b-treat'),
+    value: planned ? 'Today' : `${r.tokens}/${MAX_TOKENS}`,
+    label: planned ? 'cheat day' : 'cheat days',
+    aria: `Cheat days: ${r.tokens} of ${MAX_TOKENS} held. Show details`,
+    onClick,
+  });
 }
 
 // Hevy workouts from the last week (only for the account Hevy is wired to).
@@ -216,7 +247,7 @@ export function adjustLine(adjust) {
   return el('p', `adjust-line ${adjust.delta > 0 ? 'up' : 'down'}`, text);
 }
 
-export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal, workouts, sessionPlan }) {
+export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, logMeal, workouts, showCheat, onStreak, onTraining, onCheat }) {
   const now = new Date();
   const nodes = [
     el('header', 'today-head', [
@@ -247,9 +278,13 @@ export function renderToday(root, { r, entries, thumbUrls, mealRow, openGoals, l
       r.today.cheat ? el('p', 'adjust-line cheat-line', `Cheat day: up to ${fmt(kcalGoal)} kcal`) : adjustLine(r.today.adjust),
       macroBars(t, g),
     ].filter(Boolean)));
-    nodes.push(streakCard(r));
   }
-  if (workouts) nodes.push(trainingCard(workouts, r.today.key, sessionPlan));
+  const tiles = [
+    g?.calories ? streakTile(r, onStreak) : null,
+    workouts ? trainingTile(workouts, r.today.key, onTraining) : null,
+    showCheat ? cheatTile(r, onCheat) : null,
+  ].filter(Boolean);
+  if (tiles.length) nodes.push(el('div', 'glance-row', tiles));
 
   const list = el('ol', 'meals');
   for (const e of [...entries].reverse()) list.appendChild(mealRow(e, thumbUrls.get(e.thumbPath)));
@@ -350,9 +385,11 @@ export function cheatOptions(r, { onPick }) {
   });
 }
 
-export function renderProgress(root, { r, seen, entries, showCheat, onUseCheat, onCancelCheat }) {
+export function renderProgress(root, { r, seen, entries, showCheat, onCheat }) {
   const earned = new Set([...r.badges, ...(seen?.badges || [])]);
 
+  const lvFill = el('div', 'xp-fill');
+  later(() => { lvFill.style.width = `${(r.levelInto / r.levelNeeded) * 100}%`; });
   const hero = el('section', 'card progress-hero', [
     el('div', 'hero-flame', [icon('i-flame', 'icon hero-flame-icon')]),
     el('div', 'hero-num', [el('span', 'hero-count', '0'), el('span', 'hero-label', 'day streak')]),
@@ -361,19 +398,18 @@ export function renderProgress(root, { r, seen, entries, showCheat, onUseCheat, 
       el('span', null, [freezeChips(r.freezes), el('span', 'muted', ` ${r.freezes} of 2 freezes`)]),
     ]),
     weekStrip(r),
-  ]);
-  countUp(hero.querySelector('.hero-count'), 0, r.streak);
-
-  const lvFill = el('div', 'xp-fill');
-  later(() => { lvFill.style.width = `${(r.levelInto / r.levelNeeded) * 100}%`; });
-  const level = el('section', 'card level-card', [
-    el('div', 'level-badge', [icon('i-star'), el('span', null, String(r.level))]),
-    el('div', 'level-body', [
-      el('p', 'card-title', `Level ${r.level}`),
-      el('div', 'xp-bar', [lvFill]),
-      el('p', 'muted', `${fmt(r.levelInto)} / ${fmt(r.levelNeeded)} XP to level ${r.level + 1} · ${fmt(r.xp)} XP total`),
+    el('div', 'hero-level', [
+      el('span', 'level-badge', [icon('i-star'), el('span', null, String(r.level))]),
+      el('div', 'level-body', [
+        el('div', 'level-line', [
+          el('strong', null, `Level ${r.level}`),
+          el('span', 'muted', `${fmt(r.levelInto)} / ${fmt(r.levelNeeded)} XP`),
+        ]),
+        el('div', 'xp-bar', [lvFill]),
+      ]),
     ]),
   ]);
+  countUp(hero.querySelector('.hero-count'), 0, r.streak);
 
   // Last 7 finished days.
   const today = r.today.key;
@@ -399,9 +435,24 @@ export function renderProgress(root, { r, seen, entries, showCheat, onUseCheat, 
     ]),
   ]);
 
+  // Earned first; the rest stay folded until asked for.
+  const SHOWN = 6;
+  const ordered = [...BADGES].sort((x, y) => Number(earned.has(y.id)) - Number(earned.has(x.id)));
+  const grid = el('ul', 'badge-grid', ordered.map((b, i) => {
+    const tile = badgeTile(b, earned.has(b.id));
+    if (i >= SHOWN) tile.classList.add('folded');
+    return tile;
+  }));
+  const more = ordered.length > SHOWN ? el('button', 'secondary-btn more-btn', `Show all ${ordered.length} badges`) : null;
+  more?.addEventListener('click', () => {
+    const open = grid.classList.toggle('all');
+    more.textContent = open ? 'Show fewer' : `Show all ${ordered.length} badges`;
+  });
+  if (more) more.type = 'button';
   const badges = el('section', 'badges-section', [
     el('div', 'section-head', [el('h3', 'section-title', 'Badges'), el('span', 'muted', `${earned.size} of ${BADGES.length}`)]),
-    el('ul', 'badge-grid', BADGES.map(b => badgeTile(b, earned.has(b.id)))),
+    grid,
+    more,
   ]);
 
   const how = el('details', 'card how-card', [
@@ -417,7 +468,7 @@ export function renderProgress(root, { r, seen, entries, showCheat, onUseCheat, 
 
   root.replaceChildren(...[
     el('header', 'today-head', [el('p', 'today-hello', 'Your progress'), el('h2', 'today-date', 'Keep the flame going')]),
-    hero, level, showCheat ? cheatCard(r, { onUse: onUseCheat, onCancel: onCancelCheat }) : null, week, badges, how,
+    hero, week, showCheat ? cheatTile(r, onCheat, true) : null, badges, how,
   ].filter(Boolean));
   stagger(root);
 }
