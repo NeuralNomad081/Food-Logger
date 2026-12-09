@@ -2466,3 +2466,27 @@ body.signed-in { padding-bottom: calc(var(--tabbar-h) + 28px + var(--safe-bottom
 @media (prefers-reduced-motion: reduce) {
   .gauge-burn, .ghost, .skip-chip, .suggest-btn { transition: none; }
 }
+
+/* What should I eat? sheet */
+.suggest-body { display: flex; flex-direction: column; gap: 8px; }
+.suggest-head { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.suggest-opt, .suggest-skeleton {
+  display: flex; gap: 12px; align-items: center; width: 100%; padding: 10px 12px;
+  border: 0; border-radius: var(--r-md); background: var(--wash); text-align: left; color: var(--ink);
+}
+.suggest-opt:active { background: var(--basil-soft); }
+.suggest-thumb { flex: none; width: 56px; height: 56px; border-radius: var(--r-md); overflow: hidden; background: var(--line); display: grid; place-items: center; }
+.suggest-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.suggest-thumb-empty { color: var(--muted); }
+.suggest-thumb-empty .icon { width: 24px; height: 24px; opacity: .6; }
+.suggest-opt-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.suggest-opt-name { font-weight: 600; }
+.suggest-opt-sub, .suggest-opt-outcome { font-size: var(--fs-xs); }
+.suggest-opt-nums { font-size: var(--fs-sm); font-weight: 600; }
+.suggest-skeleton { animation: pulse 1.2s ease-in-out infinite; }
+.suggest-skel-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.suggest-skel-lines span { height: 10px; border-radius: 99px; background: var(--line); }
+.suggest-skel-lines span:last-child { width: 55%; }
+.suggest-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px; }
+.suggest-error .secondary-btn { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .suggest-skeleton { animation: none; } }

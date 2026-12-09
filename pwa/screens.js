@@ -309,8 +309,8 @@ function ghostCard(row, ghost, { onGhostLog, onGhostEdit }) {
   return b;
 }
 
-// An AI idea pinned on the slot (Task 8 adds more actions).
-function pinnedCard(row, meal, { onGhostLog }) {
+// An AI idea pinned on the slot: log it, or snap the real meal instead.
+function pinnedCard(row, meal, { onGhostLog, onSnap = () => {} }) {
   const { name, kcal } = ghostInfo({ kind: 'idea', meal });
   const log = el('button', 'secondary-btn', 'Log it');
   log.type = 'button';
@@ -318,10 +318,71 @@ function pinnedCard(row, meal, { onGhostLog }) {
     log.disabled = true;
     Promise.resolve(onGhostLog(row.slot, { kind: 'idea', meal })).finally(() => { log.disabled = false; });
   });
+  const snap = el('button', 'secondary-btn', 'Snap instead');
+  snap.type = 'button';
+  snap.addEventListener('click', onSnap);
   return el('div', 'pinned-card', [
     el('span', 'ghost-main', [el('span', 'ghost-name', name), el('span', 'ghost-kcal', `${fmt(kcal)} kcal`)]),
-    el('div', 'pinned-actions', [log]),
+    el('div', 'pinned-actions', [log, snap]),
   ]);
+}
+
+/* ---------- "What should I eat?" sheet rows ---------- */
+
+function suggestRow(lead, name, sub, nums, outcome, onPick) {
+  const b = el('button', 'suggest-opt', [
+    lead,
+    el('span', 'suggest-opt-body', [
+      el('span', 'suggest-opt-name', name),
+      sub ? el('span', 'suggest-opt-sub muted', sub) : null,
+      el('span', 'suggest-opt-nums', nums),
+      outcome ? el('span', 'suggest-opt-outcome muted', outcome) : null,
+    ]),
+  ]);
+  b.type = 'button';
+  b.addEventListener('click', onPick);
+  return b;
+}
+
+// A past meal that fits: thumbnail, foods, numbers and how the day would end.
+export function suggestHistoryRow(entry, { thumbUrl, outcome, onPick }) {
+  const a = entry.analysis;
+  const foods = (a.foods || []).map(f => f?.name).filter(Boolean).join(', ');
+  const lead = el('span', 'suggest-thumb');
+  if (thumbUrl) {
+    const img = el('img');
+    img.src = thumbUrl;
+    img.alt = '';
+    lead.appendChild(img);
+  } else {
+    lead.classList.add('suggest-thumb-empty');
+    lead.appendChild(icon('i-list'));
+  }
+  return suggestRow(lead, foods || 'Your meal', null,
+    `${fmt(a.calories)} kcal · ${fmt(a.protein_g)} g protein`, outcome, onPick);
+}
+
+// An AI idea: name, its foods, numbers and how the day would end.
+export function suggestIdeaRow(meal, { outcome, onPick }) {
+  const t = mealTotals(meal);
+  const lead = el('span', 'suggest-thumb suggest-thumb-empty', [icon('i-spark')]);
+  return suggestRow(lead, meal.name, meal.items.map(i => i.name).join(', '),
+    `${fmt(t.calories)} kcal · ${fmt(t.protein_g)} g protein`, outcome, onPick);
+}
+
+export function suggestSkeletons(n) {
+  return Array.from({ length: n }, () => {
+    const row = el('div', 'suggest-skeleton', [el('span', 'suggest-thumb'), el('span', 'suggest-skel-lines', [el('span'), el('span')])]);
+    row.setAttribute('aria-hidden', 'true');
+    return row;
+  });
+}
+
+export function suggestError(onRetry) {
+  const retry = el('button', 'secondary-btn', 'Try again');
+  retry.type = 'button';
+  retry.addEventListener('click', onRetry);
+  return el('div', 'suggest-error', [el('p', 'muted', "Couldn't get new ideas"), retry]);
 }
 
 function slotMeta(row, goals) {
@@ -375,14 +436,14 @@ function slotSection(row, ctx) {
 
 // The four slot rows. app.js swaps this node alone after a skip so the gauge
 // doesn't replay its animation.
-export function slotsView(slots, { goals, thumbUrls, mealRow, pinned = {}, onSkip, onGhostLog, onGhostEdit, onSuggest = () => {} }) {
-  const ctx = { goals, thumbUrls, mealRow, pinned, onSkip, onGhostLog, onGhostEdit, onSuggest };
+export function slotsView(slots, { goals, thumbUrls, mealRow, pinned = {}, onSkip, onGhostLog, onGhostEdit, onSuggest = () => {}, onSnap = () => {} }) {
+  const ctx = { goals, thumbUrls, mealRow, pinned, onSkip, onGhostLog, onGhostEdit, onSuggest, onSnap };
   return el('div', 'slots', slots.map(row => slotSection(row, ctx)));
 }
 
 export function renderToday(root, {
   r, slots, thumbUrls, mealRow, openGoals, logMeal, workouts, showCheat, onStreak, onTraining, onCheat,
-  onSkip, onGhostLog, onGhostEdit, onSuggest = () => {}, pinned = {},
+  onSkip, onGhostLog, onGhostEdit, onSuggest = () => {}, onSnap = () => {}, pinned = {},
 }) {
   const now = new Date();
   const nodes = [
@@ -438,7 +499,7 @@ export function renderToday(root, {
       b,
     ]));
   }
-  nodes.push(slotsView(slots, { goals: g, thumbUrls, mealRow, pinned, onSkip, onGhostLog, onGhostEdit, onSuggest }));
+  nodes.push(slotsView(slots, { goals: g, thumbUrls, mealRow, pinned, onSkip, onGhostLog, onGhostEdit, onSuggest, onSnap }));
   root.replaceChildren(...nodes);
   stagger(root);
 }

@@ -57,3 +57,13 @@ test('offLabel: protein-only miss shows only protein', () => {
 test('offLabel: calorie miss with protein over omits protein', () => {
   assert.equal(offLabel({ calories: 12, protein_g: 5 }), 'This day is 12 % over target');
 });
+
+test('fits a single-meal idea to a slot budget', () => {
+  const meal = kcal => ({ label: 'idea', meals: [{ slot: 'lunch', name: 'Lunch', items: [item(kcal, 30)] }] });
+  const a = fitDayToTarget(meal(520), { calories: 600 });
+  assert.equal(Math.round(dayTotalsOf(a.day).calories), 600);
+  assert.equal(a.needsRetry, false);
+  const b = fitDayToTarget(meal(400), { calories: 600 });
+  assert.equal(Math.round(dayTotalsOf(b.day).calories), 500); // clamped at 1.25
+  assert.equal(b.needsRetry, true);
+});

@@ -9,12 +9,12 @@ import { initCalc, openCalc } from './calc.js';
 import { initDiary, renderDiary, resetDiary } from './diary.js';
 import { initPlanner, renderPlan, closePlanEditor, openPlanEditor, renderEditor as refreshPlanEditor, loadPlans, getActivePlanDay, resetPlans } from './planner.js';
 import { pickShares, todaySlots, planMealFor, toggleSkipped } from './budgets.js';
-import { learnHabits, ghostFor } from './habits.js';
+import { learnHabits, ghostFor, historyOptions, mealKey } from './habits.js';
 import { mountScene, unmountScene } from './scene3d.js';
 import { initOnboarding, openOnboarding, needsOnboarding, closeOnboardingSilently } from './onboarding.js';
 import { USUAL_BY_ACTIVITY } from './activity.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
-import { renderToday, slotsView, renderProgress, flower, icon, setFlowerPhoto, trainingCard, trainingTile, cheatCard, cheatOptions } from './screens.js';
+import { renderToday, slotsView, suggestHistoryRow, suggestIdeaRow, suggestSkeletons, suggestError, renderProgress, flower, icon, setFlowerPhoto, trainingCard, trainingTile, cheatCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
 
 const log = createLogger('app');
@@ -406,7 +406,9 @@ function resetSignedOutUI() {
   closeOnboardingSilently();
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('flat-sheet'), $('detail-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('flat-sheet'), $('detail-sheet'), $('suggest-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  suggestState = null;
+  clearPinned();
   entriesCache = [];
   profile = null;
   currentTab = 'today';
@@ -734,6 +736,7 @@ function ghostCopy(slot, ghost) {
 async function logGhost(slot, ghost) {
   try {
     await logCopy(ghostCopy(slot, ghost));
+    if (ghost.kind === 'idea') unpinIdea(slot);
   } catch (err) {
     log.error(err);
     toast(`Could not log the meal: ${err.message}`, 4000);
@@ -761,20 +764,167 @@ async function toggleSkip(slot) {
   }
 }
 
-// Filled in by the "What should I eat?" sheet.
-function suggestFor(slot) {
-  log.debug('suggest', slot);
+/* ---------- "What should I eat?" ---------- */
+
+const PINNED_KEY = 'foodlog.pinned';
+let pinnedIdeas = null; // { [dayKey]: { [slot]: meal } }, only today's key is kept
+let suggestState = null; // the open sheet: { slot, budget, seq, shown: [names] }
+
+const todayKey = () => lastReplay?.today.key || localDayKey();
+
+function readPinned() {
+  if (!pinnedIdeas) {
+    try { pinnedIdeas = JSON.parse(localStorage.getItem(PINNED_KEY) || '{}') || {}; } catch { pinnedIdeas = {}; }
+  }
+  return pinnedIdeas;
 }
+
+function pinnedToday() {
+  return readPinned()[todayKey()] || {};
+}
+
+function writePinned(slots) {
+  const day = todayKey();
+  pinnedIdeas = Object.keys(slots).length ? { [day]: slots } : {};
+  try { localStorage.setItem(PINNED_KEY, JSON.stringify(pinnedIdeas)); } catch (err) { log.warn('could not save pinned ideas:', err.message); }
+}
+
+function pinIdea(slot, meal) {
+  writePinned({ ...pinnedToday(), [slot]: meal });
+  redrawSlots();
+}
+
+function unpinIdea(slot) {
+  const { [slot]: _gone, ...rest } = pinnedToday();
+  writePinned(rest);
+}
+
+function clearPinned() {
+  pinnedIdeas = {};
+  localStorage.removeItem(PINNED_KEY);
+}
+
+function closeSuggestSheet() {
+  suggestState = null;
+  $('suggest-sheet').hidden = true;
+}
+$('suggest-close').addEventListener('click', closeSuggestSheet);
+$('suggest-sheet').addEventListener('click', e => { if (e.target === $('suggest-sheet')) closeSuggestSheet(); });
+
+// "Day ends at 98 % kcal · protein met" if this meal is eaten, from today's eaten totals.
+function dayOutcome(kcal, protein) {
+  const goals = lastReplay.today.goals;
+  const today = todayKey();
+  const eaten = sumFoods(entriesCache
+    .filter(e => localDayKey(e.timestamp) === today && e.analysis?.status === 'done')
+    .map(e => e.analysis));
+  const pct = Math.round((eaten.calories + kcal) / goals.calories * 100);
+  let line = `Day ends at ${pct} % kcal`;
+  if (goals.protein_g > 0) {
+    const left = Math.ceil(goals.protein_g - eaten.protein_g - protein);
+    line += ` · protein ${left <= 0 ? 'met' : `${left} g short`}`;
+  }
+  return line;
+}
+
+function suggestBudgetLine(budget, label) {
+  const protein = budget.protein_g > 0 ? ` · ${fmt(budget.protein_g)} g protein` : '';
+  return `${fmt(budget.calories)} kcal${protein} left for ${label}`;
+}
+
+async function logHistoryOption(slot, entry) {
+  const label = MEAL_LABEL[slot].toLowerCase();
+  if (!confirm(`Log this as ${label} now?`)) return;
+  closeSuggestSheet();
+  try {
+    await logCopy({ meal: slot, analysis: copyAnalysis(entry, 'copy'), tags: entry.tags || [], note: '' });
+  } catch (err) {
+    log.error(err);
+    toast(`Could not log the meal: ${err.message}`, 4000);
+  }
+}
+
+function suggestFor(slot) {
+  if (!lastReplay) return;
+  const budget = buildTodaySlots().find(r => r.slot === slot)?.budget;
+  if (!budget || !(budget.calories > 0)) {
+    toast(`No calories left for ${MEAL_LABEL[slot].toLowerCase()}`);
+    return;
+  }
+  const label = MEAL_LABEL[slot].toLowerCase();
+  const state = { slot, budget, seq: 0, shown: [], count: 0, box: null };
+  suggestState = state;
+  $('suggest-title').textContent = `What should I eat for ${label}?`;
+  $('suggest-budget').textContent = suggestBudgetLine(budget, label);
+  $('suggest-more').hidden = true;
+
+  const todayKeys = new Set(entriesCache.filter(e => localDayKey(e.timestamp) === todayKey()).map(mealKey));
+  const history = historyOptions(entriesCache, slot, budget, Date.now(), { exclude: todayKeys });
+  const historyBox = el('div', 'suggest-group');
+  const ideasBox = el('div', 'suggest-group');
+  const drawHistory = (urls = new Map()) => {
+    historyBox.replaceChildren(...(history.length ? [el('div', 'suggest-head', 'From your meals')] : []),
+      ...history.map(({ entry }) => suggestHistoryRow(entry, {
+        thumbUrl: urls.get(entry.thumbPath),
+        outcome: dayOutcome(Number(entry.analysis.calories) || 0, Number(entry.analysis.protein_g) || 0),
+        onPick: () => logHistoryOption(slot, entry),
+      })));
+  };
+  drawHistory();
+  $('suggest-body').replaceChildren(historyBox, ideasBox);
+  $('suggest-sheet').hidden = false;
+
+  const paths = history.map(h => h.entry.thumbPath).filter(Boolean);
+  if (paths.length) {
+    FoodAPI.signUrls(paths).then(urls => { if (suggestState === state) drawHistory(urls); }).catch(() => {});
+  }
+  state.box = ideasBox;
+  state.count = 4 - history.length;
+  loadIdeas(state);
+}
+
+// Ask the AI for `count` ideas; the names already shown go in `avoid`.
+async function loadIdeas(state) {
+  const { box, count } = state;
+  const seq = ++state.seq;
+  const slot = state.slot;
+  $('suggest-more').hidden = true;
+  box.replaceChildren(el('div', 'suggest-head', 'New ideas'), ...suggestSkeletons(count));
+  try {
+    const { ideas } = await FoodAPI.suggestMeals({ slot, budget: state.budget, avoid: state.shown.slice(-12), count });
+    if (suggestState !== state || state.seq !== seq) return;
+    state.shown.push(...ideas.map(m => m.name));
+    box.replaceChildren(el('div', 'suggest-head', 'New ideas'), ...ideas.map(meal => {
+      const t = sumFoods(meal.items);
+      return suggestIdeaRow(meal, {
+        outcome: dayOutcome(t.calories, t.protein_g),
+        onPick: () => {
+          pinIdea(slot, meal);
+          closeSuggestSheet();
+          toast(`Pinned for ${MEAL_LABEL[slot].toLowerCase()}`);
+        },
+      });
+    }));
+    $('suggest-more').hidden = false;
+  } catch (err) {
+    if (suggestState !== state || state.seq !== seq) return;
+    log.warn('suggest failed:', err.message);
+    box.replaceChildren(el('div', 'suggest-head', 'New ideas'), suggestError(() => loadIdeas(state)));
+  }
+}
+
+$('suggest-more').addEventListener('click', () => { if (suggestState) loadIdeas(suggestState); });
 
 function slotHandlers() {
   return {
     thumbUrls: thumbUrlCache,
     mealRow,
-    pinned: {},
+    pinned: pinnedToday(),
     onSkip: toggleSkip,
     onGhostLog: logGhost,
     onGhostEdit: editGhost,
     onSuggest: suggestFor,
+    onSnap: () => { els.sourceSheet.hidden = false; },
   };
 }
 
@@ -1097,6 +1247,7 @@ const ESC_CLOSERS = [
   ['flat-sheet', dismissFlatPrompt],
   ['cheat-sheet', closeCheatSheet],
   ['detail-sheet', closeDetail],
+  ['suggest-sheet', closeSuggestSheet],
   ['goals-sheet', () => $('goals-cancel').click()],
   ['source-sheet', () => $('source-cancel').click()],
   ['plan-source-sheet', () => $('plan-new-cancel').click()],

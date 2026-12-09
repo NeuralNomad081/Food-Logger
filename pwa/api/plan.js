@@ -6,25 +6,39 @@
  *     AI writes a meal plan for the user's goals and profile.
  *   { action: 'estimate', days: [{ label, meals: [{ slot, text }] }] }
  *     AI turns a plan the user typed into foods with portions and macros.
+ *   { action: 'suggest', slot, budget, avoid?, count? }
+ *     AI meal ideas for one main meal, sized to the slot budget. Returns { ideas }.
  *
- * Returns { days } in the plans.js shape. Nothing is saved here: the app
+ * Returns { days } (or { ideas } for suggest) in the plans.js shape. Nothing is saved here: the app
  * shows the plan and saves it to meal_plans (RLS) when the user keeps it.
  */
 import { describeProfile } from '../goals.js';
 import { normalizeDays, fitDayToTarget, dayTotalsOf, retryPrompt, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
+import { parseSuggest, suggestPrompt } from '../suggest.js';
 import { newRid, makeLogger, missingEnv, serviceClient, verifyUser, groqJSON } from './_shared.js';
 
 const SHAPE = `Respond with ONLY a JSON object, exactly:
 {"days": [{"label": "string", "meals": [{"slot": "breakfast" | "lunch" | "snack" | "dinner", "name": "dish or meal name", "items": [{"name": "food", "quantity": "household measure and grams, e.g. 1 katori (150 g)", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}]}]}]}
 Numbers are for the stated quantity. Use realistic values from food-composition data (IFCT/INDB for Indian foods, USDA otherwise).`;
 
+const DIET_RULE = `- Strictly follow the diet preference (vegetarian: no meat, fish or egg; eggetarian: eggs allowed; vegan: no dairy, egg or honey; jain: also no onion, garlic or root vegetables) and avoid anything listed as avoided or allergic.`;
+const CUISINE_RULE = `- Use the preferred cuisine, everyday ingredients and simple home cooking; vary meals across days.`;
+
 const GENERATE = `You are a registered dietitian writing a practical home meal plan.
 Rules:
 - Hit the daily targets. Each day must total exactly the calorie target; protein at or above target; carbs and fat close.
-- Strictly follow the diet preference (vegetarian: no meat, fish or egg; eggetarian: eggs allowed; vegan: no dairy, egg or honey; jain: also no onion, garlic or root vegetables) and avoid anything listed as avoided or allergic.
-- Use the preferred cuisine, everyday ingredients and simple home cooking; vary meals across days.
+${DIET_RULE}
+${CUISINE_RULE}
 - Include vegetables or fruit in most meals and enough fibre; spread protein across meals.
 - 3 main meals plus 1-2 snacks unless the notes say otherwise.
+${SHAPE}`;
+
+const SUGGEST = `You are a registered dietitian suggesting what one person could eat for their next meal.
+Rules:
+- Each meal must total the calorie budget you are given; protein at or above its target when one is given.
+${DIET_RULE}
+${CUISINE_RULE}
+- Make the meals clearly different from each other (different main food), each a single sitting.
 ${SHAPE}`;
 
 const ESTIMATE = `You are a dietitian converting a meal plan someone typed into structured foods.
@@ -60,7 +74,7 @@ export default async function handler(req, res) {
   const action = req.body?.action;
   log.info('request', { user: user.id.slice(0, 8), action });
 
-  let system, prompt, maxTokens, contextLines = [];
+  let system, prompt, maxTokens, suggest, contextLines = [];
   if (action === 'generate') {
     const n = Math.min(MAX_DAYS, Math.max(1, Math.round(Number(req.body?.days)) || 1));
     const labels = n === 7 ? WEEKDAYS : Array.from({ length: n }, (_, i) => `Day ${i + 1}`);
@@ -88,12 +102,34 @@ export default async function handler(req, res) {
     system = ESTIMATE;
     prompt = `Person: ${describeProfile(meta.profile)}\n\nTheir plan:\n${text.join('\n\n')}`;
     maxTokens = 1500 * text.length + 500;
+  } else if (action === 'suggest') {
+    const parsed = parseSuggest(req.body);
+    if (!parsed.ok) return fail(400, parsed.error);
+    suggest = parsed.value;
+    system = SUGGEST;
+    prompt = suggestPrompt(suggest, [
+      `Person: ${describeProfile(meta.profile)}`,
+      `Daily targets: ${targetsLine(meta.goals)}`,
+    ]);
+    maxTokens = 900 * suggest.count + 300;
   } else {
-    return fail(400, "action must be 'generate' or 'estimate'");
+    return fail(400, "action must be 'generate', 'estimate' or 'suggest'");
   }
 
   try {
-    const { data } = await groqJSON({ system, user: prompt, maxTokens, temperature: action === 'generate' ? 0.6 : 0.2, log });
+    const { data } = await groqJSON({ system, user: prompt, maxTokens, temperature: action === 'generate' ? 0.6 : action === 'suggest' ? 0.8 : 0.2, log });
+    if (action === 'suggest') {
+      // One-meal days fitted to the slot budget. A miss is kept (with `off`):
+      // a second call would cost more latency than it is worth here.
+      const target = { calories: suggest.budget.calories, protein_g: suggest.budget.protein_g || undefined };
+      const ideas = normalizeDays(data.days).flatMap(d => d.meals).slice(0, suggest.count).map(m => {
+        const fit = fitDayToTarget({ label: 'idea', meals: [{ ...m, slot: suggest.slot }] }, target);
+        return fit.off ? { ...fit.day.meals[0], off: fit.off } : fit.day.meals[0];
+      });
+      log.info('done', { slot: suggest.slot, count: suggest.count, returned: ideas.length });
+      if (!ideas.length) return fail(502, 'The AI returned no ideas, try again');
+      return res.status(200).json({ ideas });
+    }
     let days = normalizeDays(data.days);
     if (!days.length) return fail(502, 'The AI returned an empty plan, try again');
     if (action === 'generate' && meta.goals?.calories) {

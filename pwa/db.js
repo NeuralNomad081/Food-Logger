@@ -382,6 +382,11 @@ export const FoodAPI = {
     return log.time(`plan ${body.action}`, () => this.callApi('/api/plan', body));
   },
 
+  // Meal ideas for one slot: { slot, budget, avoid, count } -> { ideas: [meal] }.
+  async suggestMeals(body) {
+    return log.time('suggest meals', () => this.callApi('/api/plan', { action: 'suggest', ...body }));
+  },
+
   // Recent Hevy workouts: { enabled: false } unless this account is the one
   // Hevy is wired to (server-side check), else { enabled: true, workouts }.
   async hevyWorkouts(days = 7) {
