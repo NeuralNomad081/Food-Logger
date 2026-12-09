@@ -11,7 +11,7 @@
  * shows the plan and saves it to meal_plans (RLS) when the user keeps it.
  */
 import { describeProfile } from '../goals.js';
-import { normalizeDays, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
+import { normalizeDays, fitDayToTarget, dayTotalsOf, retryPrompt, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
 import { newRid, makeLogger, missingEnv, serviceClient, verifyUser, groqJSON } from './_shared.js';
 
 const SHAPE = `Respond with ONLY a JSON object, exactly:
@@ -20,7 +20,7 @@ Numbers are for the stated quantity. Use realistic values from food-composition 
 
 const GENERATE = `You are a registered dietitian writing a practical home meal plan.
 Rules:
-- Hit the daily targets: calories within 5%, protein at or above target, carbs and fat close.
+- Hit the daily targets. Each day must total exactly the calorie target; protein at or above target; carbs and fat close.
 - Strictly follow the diet preference (vegetarian: no meat, fish or egg; eggetarian: eggs allowed; vegan: no dairy, egg or honey; jain: also no onion, garlic or root vegetables) and avoid anything listed as avoided or allergic.
 - Use the preferred cuisine, everyday ingredients and simple home cooking; vary meals across days.
 - Include vegetables or fruit in most meals and enough fibre; spread protein across meals.
@@ -90,8 +90,36 @@ export default async function handler(req, res) {
 
   try {
     const { data } = await groqJSON({ system, user: prompt, maxTokens, temperature: action === 'generate' ? 0.6 : 0.2, log });
-    const days = normalizeDays(data.days);
+    let days = normalizeDays(data.days);
     if (!days.length) return fail(502, 'The AI returned an empty plan, try again');
+    if (action === 'generate' && meta.goals?.calories) {
+      const target = { calories: meta.goals.calories, protein_g: meta.goals.protein_g };
+      let fits = days.map(d => fitDayToTarget(d, target));
+      const missed = fits.map((f, i) => (f.needsRetry ? i : -1)).filter(i => i >= 0);
+      let retried = 0;
+      if (missed.length) {
+        try {
+          const header = prompt.split('\n').slice(0, 2);
+          const again = await groqJSON({
+            system,
+            user: retryPrompt(missed.map(i => ({ label: days[i].label, ...dayTotalsOf(days[i]) })), target,
+              [...header, 'These days missed the targets. Rewrite only them, same labels:']),
+            maxTokens: 1800 * missed.length + 500, temperature: 0.4, log,
+          });
+          const redone = normalizeDays(again.data.days);
+          for (const i of missed) {
+            const r = redone.find(d => d.label === days[i].label);
+            if (!r) continue;
+            fits[i] = fitDayToTarget(r, target);
+            retried++;
+          }
+        } catch (err) {
+          log.warn('retry failed', { detail: err.message });
+        }
+      }
+      days = fits.map(f => (f.off ? { ...f.day, off: f.off } : f.day));
+      log.info('fit', { fitted: fits.length, retried, off: fits.filter(f => f.off).length });
+    }
     log.info('done', { days: days.length });
     return res.status(200).json({ days });
   } catch (err) {

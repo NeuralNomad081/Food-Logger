@@ -35,7 +35,13 @@ export function normalizeDays(rawDays) {
       if (!items.length) continue;
       meals.push({ slot, name: str(m?.name, 80) || SLOT_LABEL[slot], items });
     }
-    if (meals.length) days.push({ label: str(d?.label, 40) || `Day ${i + 1}`, meals });
+    if (!meals.length) continue;
+    const day = { label: str(d?.label, 40) || `Day ${i + 1}`, meals };
+    const off = d?.off;
+    if (off && Number.isFinite(off.calories) && Number.isFinite(off.protein_g)) {
+      day.off = { calories: off.calories, protein_g: off.protein_g };
+    }
+    days.push(day);
   }
   return days;
 }
@@ -46,6 +52,59 @@ export function mealTotals(meal) {
 
 export function dayTotalsOf(day) {
   return sumFoods((day?.meals || []).flatMap(m => m.items));
+}
+
+// Fitting a generated day onto the calorie target. The model's arithmetic is
+// not trusted: portions are scaled, and days the clamp cannot fix are retried.
+export const FIT_CLAMP = [0.75, 1.25];
+export const FIT_GRAMS_ONLY = 0.15; // beyond this the household measure no longer fits
+export const FIT_TOLERANCE = 0.01;
+export const FIT_PROTEIN_MIN = 0.95;
+
+const GRAMS_RE = /(\d+(?:\.\d+)?)\s*g\b/;
+const pctOff = (actual, target) => Math.round((actual - target) / target * 100);
+
+// target = { calories, protein_g? }. Returns { day, scale, needsRetry, off }:
+// `off` is the signed whole-number % difference when the fitted day is still
+// outside tolerance, else null. Pure; does not mutate `day`.
+export function fitDayToTarget(day, target) {
+  const total = dayTotalsOf(day).calories;
+  if (!total) return { day, scale: 1, needsRetry: true, off: { calories: -100, protein_g: -100 } };
+  const s = Math.min(FIT_CLAMP[1], Math.max(FIT_CLAMP[0], target.calories / total));
+  const gramsOnly = Math.abs(s - 1) > FIT_GRAMS_ONLY;
+  const fitted = {
+    ...day,
+    meals: day.meals.map(m => ({
+      ...m,
+      items: m.items.map(it => {
+        const out = { ...it };
+        for (const k of NUTRIENT_KEYS) out[k] = Math.round((Number(it[k]) || 0) * s * 10) / 10;
+        const g = GRAMS_RE.exec(it.quantity || '');
+        if (g) {
+          const grams = `${Math.round(Number(g[1]) * s)} g`;
+          out.quantity = gramsOnly ? grams : it.quantity.replace(GRAMS_RE, grams);
+        }
+        return out;
+      }),
+    })),
+  };
+  const t = dayTotalsOf(fitted);
+  const kcalMiss = Math.abs(t.calories - target.calories) / target.calories > FIT_TOLERANCE;
+  const proteinMiss = !!target.protein_g && t.protein_g < FIT_PROTEIN_MIN * target.protein_g;
+  const needsRetry = kcalMiss || proteinMiss;
+  const off = needsRetry ? {
+    calories: pctOff(t.calories, target.calories),
+    protein_g: target.protein_g ? pctOff(t.protein_g, target.protein_g) : 0,
+  } : null;
+  return { day: fitted, scale: s, needsRetry, off };
+}
+
+// Retry prompt for days that still missed after fitting. `missed` is
+// [{ label, calories, protein_g }] (the totals the model produced).
+export function retryPrompt(missed, target, headerLines = []) {
+  const lines = missed.map(d => `"${d.label}" came to ${Math.round(d.calories)} kcal, ${Math.round(d.protein_g)} g protein; rewrite it to ${target.calories} kcal`
+    + (target.protein_g ? `, at least ${target.protein_g} g protein.` : '.'));
+  return [...headerLines, ...lines].join('\n');
 }
 
 // Weekday index 0 = Monday for a 'YYYY-MM-DD' date.

@@ -1012,6 +1012,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .plan-chip { transition: background-color var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease, transform .12s ease; }
 .plan-chip.active { background: var(--basil); color: var(--on-basil); border-color: var(--basil); }
 .chip-today { font-size: 10px; font-weight: 500; line-height: 1; opacity: .8; }
+.plan-off { margin-top: 8px; font-size: var(--fs-sm); font-weight: 600; color: var(--flame-ink); }
 .plan-eaten { margin-top: 12px; font-size: var(--fs-sm); font-weight: 600; }
 .plan-day { padding-top: 16px; }
 .plan-meal { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
