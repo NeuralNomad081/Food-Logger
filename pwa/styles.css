@@ -583,6 +583,46 @@ button { cursor: pointer; }
 }
 .ai-foods .q { color: var(--muted); }
 .ai-foods .k { text-align: right; font-weight: 600; }
+/* Foods resolved against nutrition databases: one row per food */
+.ai-foods.editable { display: block; }
+.ai-food {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.ai-food:first-child { border-top: 0; }
+.ai-food-name { min-width: 0; color: var(--ink); }
+.ai-food-src {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ai-food .k { order: 3; }
+.ai-food-grams {
+  order: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.grams-input {
+  width: 4.5em;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: right;
+}
+.ai-credits {
+  margin-top: 10px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
 
 /* ---------- Lightbox ---------- */
 .lightbox {

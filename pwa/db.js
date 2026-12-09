@@ -246,6 +246,12 @@ export const FoodAPI = {
     });
   },
 
+  // Save an analysis the user corrected (grams or matched foods).
+  async saveAnalysis(entryId, analysis) {
+    const { error } = await sb.from('entries').update({ analysis }).eq('id', entryId);
+    assertOk(error, 'saveAnalysis:');
+  },
+
   // Record a failed estimate on the row so it doesn't look pending forever
   // (the server only writes this itself when the AI call fails). Never
   // overwrites a finished estimate.

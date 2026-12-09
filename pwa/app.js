@@ -2,6 +2,7 @@
 import { FoodAPI } from './db.js';
 import { isConfigured } from './config.js';
 import { createLogger } from './logger.js';
+import { scaleFood, sumFoods } from './nutrition.js';
 
 const log = createLogger('app');
 
@@ -116,6 +117,17 @@ function timeLabel(ms) {
 const MEAL_LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
 const fmt = n => Math.round(n).toLocaleString();
+
+// Where a food's numbers came from (analysis.foods[].source).
+const SOURCE_LABELS = {
+  fndds: 'USDA', sr_legacy: 'USDA', indb: 'Indian Nutrient Databank',
+  ifct: 'IFCT 2017', off: 'Open Food Facts', ai: 'AI estimate',
+};
+// Attribution for the databases used in an estimate.
+const SOURCE_CREDITS = {
+  fndds: 'USDA FoodData Central', sr_legacy: 'USDA FoodData Central',
+  indb: 'Indian Nutrient Databank', ifct: 'IFCT 2017 (ICMR-NIN)', off: 'Open Food Facts (ODbL)',
+};
 
 // Small DOM helper: el('div', 'class', 'text' | [children])
 function el(tag, className, content) {
@@ -614,14 +626,60 @@ function renderAiBox() {
   );
   if (a.foods?.length) {
     els.aiFoods.innerHTML = '';
-    for (const f of a.foods) {
-      els.aiFoods.append(
-        el('div', null, [f.name, f.quantity ? el('span', 'q', ` ${f.quantity}`) : '']),
-        el('div', 'k', `${fmt(f.calories)} kcal`),
-      );
-    }
+    // Foods from before database lookups have no per100: show them read-only.
+    const editable = a.foods.some(f => f.per100);
+    els.aiFoods.classList.toggle('editable', editable);
+    a.foods.forEach((f, i) => els.aiFoods.append(editable ? foodRow(f, i) : legacyFoodRow(f)));
+    const credits = [...new Set(a.foods.map(f => SOURCE_CREDITS[f.source]).filter(Boolean))];
+    if (credits.length) els.aiFoods.append(el('div', 'ai-credits', `Data: ${credits.join(', ')}`));
     els.aiFoods.hidden = false;
   }
+}
+
+function legacyFoodRow(f) {
+  const frag = document.createDocumentFragment();
+  frag.append(
+    el('div', null, [f.name, f.quantity ? el('span', 'q', ` ${f.quantity}`) : '']),
+    el('div', 'k', `${fmt(f.calories)} kcal`),
+  );
+  return frag;
+}
+
+function foodRow(f, index) {
+  const label = f.source === 'ai' || !f.matched_name
+    ? SOURCE_LABELS.ai
+    : `${SOURCE_LABELS[f.source] || f.source}: ${f.matched_name}`;
+  const row = el('div', 'ai-food', [
+    el('div', 'ai-food-name', [
+      el('span', null, f.name),
+      f.quantity ? el('span', 'q', ` ${f.quantity}`) : '',
+      el('div', 'ai-food-src', label),
+    ]),
+    el('div', 'k', `${fmt(f.calories)} kcal`),
+  ]);
+  if (f.per100) {
+    const input = Object.assign(document.createElement('input'), {
+      type: 'number', inputMode: 'decimal', min: '1', max: '2000', step: '1',
+      className: 'grams-input', value: f.grams ?? '',
+    });
+    input.setAttribute('aria-label', `Grams of ${f.name}`);
+    input.addEventListener('change', () => {
+      const scaled = scaleFood(f, input.value);
+      if (scaled === f) { input.value = f.grams ?? ''; return; }
+      draft.analysis.foods[index] = scaled;
+      recomputeDraftAnalysis();
+    });
+    row.append(el('label', 'ai-food-grams', [input, el('span', 'q', 'g')]));
+  }
+  return row;
+}
+
+// After the user edits foods: new totals, mark for saving, redraw.
+function recomputeDraftAnalysis() {
+  const a = draft.analysis;
+  draft.analysis = { ...a, ...sumFoods(a.foods), edited_at: new Date().toISOString() };
+  draft.analysisDirty = true;
+  renderAiBox();
 }
 
 function closeEditor() {
@@ -732,6 +790,7 @@ async function runAnalysis(entryId) {
   }
   if (draft && draft.id === entryId) {
     draft.analysis = result;
+    draft.analysisDirty = false; // a fresh estimate replaces any edits
     renderAiBox();
   }
   await renderLog();
@@ -761,6 +820,7 @@ els.editorSave.addEventListener('click', async () => {
   };
   const isNew = draft.mode === 'new';
   const { imageBlob, thumbBlob } = draft;
+  const editedAnalysis = draft.analysisDirty ? draft.analysis : null;
   els.editorSave.disabled = true;
   els.editorSave.textContent = 'Saving…';
   try {
@@ -769,6 +829,7 @@ els.editorSave.addEventListener('click', async () => {
       await FoodAPI.createEntry(record, imageBlob, thumbBlob);
     } else {
       await FoodAPI.updateEntry(record);
+      if (editedAnalysis) await FoodAPI.saveAnalysis(record.id, editedAnalysis);
     }
     if (draft?.id === record.id) closeEditor();
     toast(isNew ? 'Meal saved. Estimating calories…' : 'Meal saved');
