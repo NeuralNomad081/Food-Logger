@@ -3,8 +3,10 @@
  * Auth: Supabase user JWT in Authorization: Bearer <token>.
  *
  * Verifies the user, loads their entry + image server-side, asks a Groq
- * vision model for a nutrition estimate, stores it in entries.analysis
- * and returns it.
+ * vision model to identify the foods and estimate grams, looks each food
+ * up in public.foods (see _lookup.js; scanned barcodes via _off.js),
+ * scales per-100 g values to the grams, stores the result in
+ * entries.analysis and returns it.
  *
  * Logs one JSON line per stage (visible in Vercel → Deployment → Functions
  * logs), all tied together by a per-request `rid`.
@@ -15,22 +17,33 @@
  *   GROQ_API_KEY
  * Optional:
  *   GROQ_MODEL                  — default qwen/qwen3.8-27b
+ *   OFF_USER_AGENT              — User-Agent for Open Food Facts, default FoodLogger/1.0
  */
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
+import { sumFoods } from '../nutrition.js';
+import { lookupFoods } from './_lookup.js';
+import { getProductsByBarcode } from './_off.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 
-const PROMPT = `You are a nutritionist estimating a meal from a photo.
+const PROMPT = `You are a nutritionist identifying the foods in a meal photo and estimating how much of each is there.
 The user may provide their own tags and note about the meal — trust them for identifying foods, use the photo for portion size.
 Respond with ONLY a JSON object, no other text, in exactly this shape:
 {
-  "foods": [{"name": "string", "quantity": "string", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}],
-  "total": {"calories": number, "protein_g": number, "carbs_g": number, "fat_g": number},
+  "foods": [{"name": "string", "quantity": "string", "grams": number, "usda_query": "string", "brand": "string or null", "product": "number or null", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}],
   "confidence": "low" | "medium" | "high"
 }
-Numbers are estimates for the visible portion. If the image clearly contains no food, return {"foods": [], "total": {"calories": 0, "protein_g": 0, "carbs_g": 0, "fat_g": 0}, "confidence": "low"}.`;
+Rules:
+- List each distinct food separately by its common name, including Indian dish names (for example "Jeera rice" and "Dal tadka", not "rice and dal").
+- "quantity" is a short human description ("1 cup", "2 rotis").
+- "grams" is your best estimate of the edible weight of the visible portion in grams. Count drinks in ml as grams.
+- "usda_query" describes the food in USDA FoodData Central style: main noun first, comma-separated, including the cooking method (for example "Rice, white, cooked" or "Chicken breast, grilled").
+- "brand" is the brand of a packaged product only when it is visible or tagged; otherwise null.
+- "product" is the number of the scanned packaged product this food is, when scanned products are listed below; otherwise null. For a scanned product, estimate grams from the visible amount, using its serving size as a guide.
+- The calorie and macro numbers are your own estimate for that portion.
+If the image clearly contains no food, return {"foods": [], "confidence": "low"}.`;
 
 function num(x) {
   const n = Number(x);
@@ -87,7 +100,7 @@ export default async function handler(req, res) {
 
   const { data: entry, error: entryErr } = await supabase
     .from('entries')
-    .select('id, user_id, meal, tags, note, image_path')
+    .select('id, user_id, meal, tags, note, image_path, barcodes')
     .eq('id', entryId)
     .eq('user_id', userId)
     .single();
@@ -109,10 +122,16 @@ export default async function handler(req, res) {
   const b64 = Buffer.from(await imgBlob.arrayBuffer()).toString('base64');
   log.info('image loaded', { kb: Math.round(imgBlob.size / 1024), download_ms: Date.now() - tDownload });
 
+  const products = await getProductsByBarcode(supabase, entry.barcodes ?? [], log);
+
   const context = [
     `Meal type: ${entry.meal}`,
     entry.tags?.length ? `User tags: ${entry.tags.join(', ')}` : null,
     entry.note ? `User note: ${entry.note}` : null,
+    products.length
+      ? 'Scanned packaged products:\n' + products.map((p, i) =>
+        `${i + 1}) ${[p.brand, p.name].filter(Boolean).join(' ')}${p.serving_g ? ` (serving ${p.serving_g} g)` : ''}`).join('\n')
+      : null,
   ].filter(Boolean).join('\n');
 
   const model = process.env.GROQ_MODEL || DEFAULT_MODEL;
@@ -128,7 +147,7 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 1024,
+        max_tokens: 1500,
         response_format: { type: 'json_object' },
         messages: [{
           role: 'user',
@@ -155,21 +174,28 @@ export default async function handler(req, res) {
     });
     const parsed = JSON.parse(completion.choices[0].message.content);
 
-    const foods = Array.isArray(parsed.foods) ? parsed.foods.slice(0, 20).map(f => ({
-      name: String(f.name || 'unknown').slice(0, 80),
-      quantity: String(f.quantity || '').slice(0, 60),
+    const text = (v, max) => {
+      const t = String(v ?? '').trim().slice(0, max);
+      return t && t.toLowerCase() !== 'null' ? t : null;
+    };
+    const items = Array.isArray(parsed.foods) ? parsed.foods.slice(0, 20).map(f => ({
+      name: text(f.name, 80) || 'unknown',
+      quantity: text(f.quantity, 60) || '',
+      grams: f.grams,
+      usda_query: text(f.usda_query, 80),
+      brand: text(f.brand, 80),
+      product: Number.isInteger(f.product) ? f.product : null,
       calories: num(f.calories),
       protein_g: num(f.protein_g),
       carbs_g: num(f.carbs_g),
       fat_g: num(f.fat_g),
     })) : [];
 
+    const foods = await lookupFoods(supabase, items, products, log);
+
     analysis = {
       status: 'done',
-      calories: num(parsed.total?.calories),
-      protein_g: num(parsed.total?.protein_g),
-      carbs_g: num(parsed.total?.carbs_g),
-      fat_g: num(parsed.total?.fat_g),
+      ...sumFoods(foods),
       foods,
       confidence: ['low', 'medium', 'high'].includes(parsed.confidence) ? parsed.confidence : 'low',
       model,
@@ -179,13 +205,16 @@ export default async function handler(req, res) {
     log.error('analysis failed', { detail: err.message });
     await supabase.from('entries')
       .update({ analysis: { status: 'error', error: 'AI analysis failed' } })
-      .eq('id', entryId);
+      .eq('id', entryId)
+      .eq('user_id', userId)
+      .neq('analysis->>status', 'done'); // a failed retry keeps the earlier estimate
     return res.status(502).json({ error: 'AI analysis failed, try again', requestId: rid });
   }
 
   const { error: saveErr } = await supabase.from('entries')
     .update({ analysis })
-    .eq('id', entryId);
+    .eq('id', entryId)
+    .eq('user_id', userId);
   if (saveErr) return fail(500, 'Could not save analysis', { detail: saveErr.message });
 
   log.info('done', { entryId, calories: analysis.calories, confidence: analysis.confidence });

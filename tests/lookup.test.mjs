@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MATCH_THRESHOLD, pickMatch, resolveFood, lookupFoods } from '../pwa/api/_lookup.js';
+
+const riceRow = { id: 'fndds:1001', source: 'fndds', name: 'Rice, white, cooked', brand: null, calories: 130, protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3 };
+const item = { name: 'rice', quantity: '1 cup', grams: 150, usda_query: 'Rice, white, cooked', brand: null, product: null, calories: 250, protein_g: 5, carbs_g: 50, fat_g: 1 };
+
+test('MATCH_THRESHOLD is 0.45', () => assert.equal(MATCH_THRESHOLD, 0.45));
+
+test('pickMatch takes the first candidate at or above threshold, by priority not score', () => {
+  const indb = { id: 'indb:1', score: 0.6 };
+  assert.equal(pickMatch([null, { id: 'off:1', score: 0.3 }, indb, { id: 'fndds:1', score: 0.9 }]), indb);
+  assert.equal(pickMatch([null, { score: 0.2 }]), null);
+});
+
+test('resolveFood scales a database match by grams', () => {
+  const f = resolveFood(item, riceRow);
+  assert.equal(f.source, 'fndds');
+  assert.equal(f.calories, 195);
+  assert.equal(f.food_id, 'fndds:1001');
+  assert.equal(f.matched_name, 'Rice, white, cooked');
+  assert.equal(f.grams, 150);
+  assert.deepEqual(f.per100, { calories: 130, protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3 });
+});
+
+test('resolveFood without a match keeps the model numbers and derives per100', () => {
+  const f = resolveFood(item, null);
+  assert.equal(f.source, 'ai');
+  assert.equal(f.calories, 250);
+  assert.equal(f.per100.calories, 166.7);
+  assert.equal(f.food_id, null);
+});
+
+test('resolveFood falls back to the model when grams are unusable', () => {
+  for (const grams of [undefined, 0, 'abc']) {
+    const f = resolveFood({ ...item, grams }, riceRow);
+    assert.equal(f.source, 'ai');
+    assert.equal(f.grams, null);
+    assert.equal(f.per100, null);
+    assert.equal(f.calories, 250);
+  }
+});
+
+test('resolveFood clamps absurd grams', () => {
+  const f = resolveFood({ ...item, grams: 9000 }, riceRow);
+  assert.equal(f.grams, 2000);
+  assert.equal(f.calories, 2600);
+});
+
+test('resolveFood names branded matches with their brand', () => {
+  const f = resolveFood(item, { ...riceRow, id: 'off:1', source: 'off', name: 'Parle-G', brand: 'Parle' });
+  assert.equal(f.matched_name, 'Parle Parle-G');
+});
+
+const log = () => { const l = { warns: [], info() {}, warn(...a) { l.warns.push(a); } }; return l; };
+
+function stubRpc(bySource) {
+  const calls = [];
+  return {
+    calls,
+    rpc: async (name, args) => {
+      calls.push(args);
+      const v = bySource[args.sources[0]];
+      if (v instanceof Error) throw v;
+      return { data: v ? [v] : [], error: null };
+    },
+  };
+}
+
+test('lookupFoods uses a scanned product without searching', async () => {
+  const sb = stubRpc({});
+  const off = { id: 'off:4006381333931', source: 'off', name: 'Biscuits', brand: 'B', calories: 450, protein_g: 7, carbs_g: 75, fat_g: 13 };
+  const [f] = await lookupFoods(sb, [{ ...item, product: 1, grams: 20 }], [off], log());
+  assert.equal(f.source, 'off');
+  assert.equal(f.calories, 90);
+  assert.equal(sb.calls.length, 0);
+});
+
+test('lookupFoods prefers an Indian recipe and skips the USDA search', async () => {
+  const sb = stubRpc({ indb: { id: 'indb:ASC001', source: 'indb', name: 'Jeera rice', brand: null, calories: 152, protein_g: 3, carbs_g: 26, fat_g: 4, score: 0.7 }, fndds: { ...riceRow, score: 0.9 } });
+  const [f] = await lookupFoods(sb, [item], [], log());
+  assert.equal(f.source, 'indb');
+  assert.ok(!sb.calls.some(a => a.sources.includes('fndds')));
+});
+
+test('lookupFoods searches brands in Open Food Facts first', async () => {
+  const sb = stubRpc({ off: { id: 'off:1', source: 'off', name: 'Maggi Masala', brand: 'Maggi', calories: 400, protein_g: 8, carbs_g: 60, fat_g: 15, score: 0.8 } });
+  const [f] = await lookupFoods(sb, [{ ...item, name: 'noodles', brand: 'Maggi', grams: 70 }], [], log());
+  assert.equal(f.source, 'off');
+  assert.equal(sb.calls[0].q, 'Maggi noodles');
+});
+
+test('lookupFoods falls back to the model when lookups fail', async () => {
+  const l = log();
+  const sb = stubRpc({ indb: new Error('boom'), fndds: new Error('boom') });
+  const [f] = await lookupFoods(sb, [item], [], l);
+  assert.equal(f.source, 'ai');
+  assert.ok(l.warns.length > 0);
+});
+
+test('lookupFoods treats an empty result as no match', async () => {
+  const [f] = await lookupFoods(stubRpc({}), [item], [], log());
+  assert.equal(f.source, 'ai');
+});
