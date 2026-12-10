@@ -16,7 +16,7 @@ All user data isolated per account via Row Level Security; images in per-user st
 1. Create project at [supabase.com](https://supabase.com) (free tier fine).
 2. Dashboard → **SQL Editor** → paste and run [`../supabase/schema.sql`](../supabase/schema.sql). Creates `entries` table, `meals` bucket, all RLS policies.
 3. **Authentication → Sign In / Up → Email**: keep Email enabled (magic link on by default).
-4. *(Recommended for phone use)* **Authentication → Email Templates → Magic Link**: add the 6-digit code so users can log in inside the installed PWA without leaving it:
+4. *(Recommended for phone use)* **Authentication → Email Templates → Magic Link**: add the sign-in code so users can log in inside the installed PWA without leaving it:
    ```html
    <p>Your code: {{ .Token }}</p>
    ```
@@ -74,7 +74,7 @@ Finally, back in Supabase: **Authentication → URL Configuration** → set **Si
 
 Open the Vercel URL → sign in → browser menu → **Add to Home Screen**.
 
-iOS note: magic links open in Safari, not the installed app. Use the 6-digit code inside the app instead (step 1.4).
+iOS note: magic links open in Safari, not the installed app. Use the emailed code inside the app instead (step 1.4).
 
 ## Architecture
 

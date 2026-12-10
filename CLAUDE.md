@@ -26,7 +26,7 @@ Food Logger: mobile-first PWA. The user snaps a meal photo and tags it, and a Gr
 - Daily nutrition goals live in Supabase auth `user_metadata.goals`, not in a table.
 - Logging: client code uses `createLogger(scope)` from `logger.js`, not `console.*` (debug output appears with `?debug=1`, and `__foodlogDump()` returns the buffer). The server writes one JSON log line per stage with a `rid`, and error responses include `requestId`.
 - Images are downscaled on the client (1280px JPEG plus a 200px thumbnail) before upload.
-- Auth is an email magic link plus a 6-digit OTP. The OTP is the path that works inside an installed iOS PWA, so keep it working.
+- Auth is an email magic link plus a one-time code (the Supabase project sends 8 digits; the field accepts up to 10). The OTP is the path that works inside an installed iOS PWA, so keep it working.
 
 ## Running and checking
 

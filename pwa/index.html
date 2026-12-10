@@ -81,7 +81,7 @@
   <main id="auth-view" class="center-view" hidden>
     <div class="auth-panel">
       <h2 class="auth-title">What did you eat today?</h2>
-      <p class="muted">Sign in with your email. We'll send a link and a 6-digit code, so there's no password to remember.</p>
+      <p class="muted">Sign in with your email. We'll send a link and a sign-in code, so there's no password to remember.</p>
       <form id="auth-form" class="auth-form">
         <label class="field-label" for="auth-email">Email</label>
         <input id="auth-email" class="input" type="email" placeholder="you@example.com" required
@@ -89,10 +89,10 @@
         <button type="submit" class="primary-btn" id="auth-send">Email me a sign-in link</button>
       </form>
       <form id="otp-form" class="auth-form" hidden>
-        <p class="muted">Check your email. Tap the link on this device, or enter the 6-digit code below. It works for 1 hour. Not there? Look in spam.</p>
+        <p class="muted">Check your email. Tap the link on this device, or enter the code from the email below. It works for 1 hour. Not there? Look in spam.</p>
         <label class="field-label" for="otp-code">Code</label>
-        <input id="otp-code" class="input code-input" type="text" placeholder="123456" inputmode="numeric"
-               autocomplete="one-time-code" maxlength="6">
+        <input id="otp-code" class="input code-input" type="text" placeholder="12345678" inputmode="numeric"
+               autocomplete="one-time-code" maxlength="10">
         <button type="submit" class="primary-btn">Sign in with code</button>
       </form>
       <p id="auth-status" class="auth-status" role="alert" hidden></p>
