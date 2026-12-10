@@ -490,7 +490,8 @@ export function renderToday(root, {
     el('h3', 'section-title', "Today's meals"),
     logged ? el('span', 'muted', `${logged} logged · ${fmt(t.calories)} kcal`) : null,
   ]));
-  if (!logged) {
+  // With goals set, the meal rows below carry the empty state.
+  if (!logged && !g?.calories) {
     const b = el('button', 'secondary-btn', [icon('i-camera'), el('span', null, 'Log your first meal')]);
     b.type = 'button';
     b.addEventListener('click', logMeal);
