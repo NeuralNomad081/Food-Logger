@@ -61,3 +61,43 @@ test('chargeCredit refuses at zero and skips the admin', async () => {
   assert.equal(res2.h['X-AI-Credits'], 'unlimited');
   assert.deepEqual(db.calls, []);
 });
+
+import { parseBalance, decideRequest } from '../pwa/api/_credits.js';
+
+test('parseBalance accepts whole numbers 0..1000', () => {
+  assert.equal(parseBalance(0), 0);
+  assert.equal(parseBalance('12'), 12);
+  assert.equal(parseBalance(1000), 1000);
+  for (const bad of ['', null, undefined, -1, 1001, 1.5, 'x']) assert.equal(parseBalance(bad), null);
+});
+
+function requestDb({ claimed = true, balance = 0 } = {}) {
+  const updates = [];
+  return {
+    updates,
+    from: () => {
+      const q = {
+        update: row => { updates.push(row); return q; },
+        eq: () => q,
+        select: async () => ({ data: claimed ? [{ id: 'r1' }] : [] }),
+        then: undefined,
+      };
+      return q;
+    },
+    rpc: async (fn, { p_n }) => ({ data: balance + p_n }),
+  };
+}
+
+test('decideRequest approves once and grants credits', async () => {
+  const db = requestDb({ balance: 0 });
+  const out = await decideRequest(db, { id: 'r1', user_id: 'u1' }, true, 5);
+  assert.deepEqual(out, { ok: true, status: 'approved', granted: 5, balance: 5 });
+  assert.equal(db.updates[0].status, 'approved');
+});
+
+test('decideRequest refuses a bad amount and an already-decided request', async () => {
+  assert.equal((await decideRequest(requestDb(), { id: 'r1' }, true, 0)).ok, false);
+  const out = await decideRequest(requestDb({ claimed: false }), { id: 'r1' }, false);
+  assert.equal(out.ok, false);
+  assert.match(out.error, /already/);
+});

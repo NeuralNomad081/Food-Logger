@@ -17,7 +17,7 @@
  */
 import {
   isUnlimited, creditBalance, adminEmail, newToken, hashToken, tokenMatches,
-  parseGrant, START_CREDITS,
+  decideRequest, START_CREDITS,
 } from './_credits.js';
 import { newRid, makeLogger, serviceClient, verifyUser } from './_shared.js';
 
@@ -113,25 +113,11 @@ ${r.note ? `<p class="muted">“${esc(r.note)}”</p>` : ''}
     if (!r) return page(res, 404, 'Link not valid', '<p>This request link is not valid.</p>');
     if (r.status !== 'pending') return page(res, 200, 'Already decided', `<p>This request was already ${esc(r.status)}.</p>`);
     const approve = decision === 'approve';
-    const granted = approve ? parseGrant(amount) : 0;
-    if (approve && !granted) return page(res, 400, 'Check the amount', '<p>Credits must be a whole number from 1 to 100. Go back and try again.</p>');
-    // Claim the row first so a double submit can't grant twice.
-    const { data: claimed, error } = await supabase.from('credit_requests')
-      .update({ status: approve ? 'approved' : 'declined', granted, decided_at: new Date().toISOString() })
-      .eq('id', r.id).eq('status', 'pending').select('id');
-    if (error) return page(res, 500, 'Something went wrong', `<p>${esc(error.message)}</p>`);
-    if (!claimed?.length) return page(res, 200, 'Already decided', '<p>This request was already decided.</p>');
-    if (approve) {
-      const { data: balance, error: e } = await supabase.rpc('add_ai_credits', { p_user: r.user_id, p_n: granted });
-      if (e) {
-        await supabase.from('credit_requests').update({ status: 'pending', granted: 0, decided_at: null }).eq('id', r.id);
-        return page(res, 500, 'Something went wrong', `<p>Credits were not added: ${esc(e.message)}</p>`);
-      }
-      log.info('approved', { request: r.id, granted, balance });
-      return page(res, 200, 'Approved', `<p>Added ${granted} credits for ${esc(r.email)}. They now have ${balance}.</p>`);
-    }
-    log.info('declined', { request: r.id });
-    return page(res, 200, 'Declined', `<p>The request from ${esc(r.email)} was declined.</p>`);
+    const out = await decideRequest(supabase, r, approve, amount, log);
+    if (!out.ok) return page(res, 400, 'Not done', `<p>${esc(out.error)}. Go back and try again.</p>`);
+    return approve
+      ? page(res, 200, 'Approved', `<p>Added ${out.granted} credits for ${esc(r.email)}. They now have ${out.balance}.</p>`)
+      : page(res, 200, 'Declined', `<p>The request from ${esc(r.email)} was declined.</p>`);
   }
 
   /* ---- the app ---- */

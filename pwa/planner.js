@@ -3,6 +3,7 @@
  * (from goals + profile) or from meals the user types (AI fills in portions
  * and nutrition). Plans are saved to meal_plans through RLS.
  */
+import { costTag } from './aicost.js';
 import { FoodAPI } from './db.js';
 import { createLogger } from './logger.js';
 import { $, el, fmt, toast, bar, localDayKey, segmented } from './ui.js';
@@ -106,8 +107,8 @@ function linkButton(label, onClick) {
   return b;
 }
 
-function actionButton(label, onClick, cls = 'secondary-btn') {
-  const b = el('button', cls, label);
+function actionButton(label, onClick, cls = 'secondary-btn', cost = null) {
+  const b = el('button', cls, cost ? [el('span', null, label), ' ', costTag(cost)] : label);
   b.type = 'button';
   b.addEventListener('click', onClick);
   return b;
@@ -332,7 +333,7 @@ function aiForm() {
     ...titleField(),
     ...daysField([1, 3, 7]),
     notesLabel, notes,
-    actionButton('Create plan', generate, 'primary-btn wide'),
+    actionButton('Create plan', generate, 'primary-btn wide', 'plan'),
   ];
 }
 
@@ -362,7 +363,7 @@ function manualForm() {
     ...titleField(),
     ...daysField([1, 7]),
     ...sections,
-    actionButton('Work out nutrition', estimate, 'primary-btn wide'),
+    actionButton('Work out nutrition', estimate, 'primary-btn wide', 'plan'),
   ];
 }
 

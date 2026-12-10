@@ -2,6 +2,7 @@
  * Diary tab: a month calendar (calories and review score per day) and the
  * selected day's totals, AI review and meals.
  */
+import { costTag } from './aicost.js';
 import { FoodAPI } from './db.js';
 import { createLogger } from './logger.js';
 import { $, el, fmt, toast, localDayKey, dateFromKey, addDays } from './ui.js';
@@ -143,7 +144,7 @@ function reviewCard(key, entries) {
 }
 
 function reviewButton(key, label, quiet = false) {
-  const b = el('button', quiet ? 'text-btn primary' : 'secondary-btn', label);
+  const b = el('button', quiet ? 'text-btn primary' : 'secondary-btn', [el('span', null, label), ' ', costTag('review')]);
   b.type = 'button';
   b.addEventListener('click', () => runReview(key));
   return b;

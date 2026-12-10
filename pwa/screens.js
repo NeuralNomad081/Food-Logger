@@ -3,6 +3,7 @@
  * the app (calorie gauge, macro bars, week strip, streak flame).
  * Renderers take data and return or fill nodes; app.js owns loading.
  */
+import { costTag } from './aicost.js';
 import { el, fmt, localDayKey, addDays, dateFromKey } from './ui.js';
 import { BADGES, dayTotals } from './game.js';
 import { foodShares } from './nutrition.js';
@@ -425,7 +426,7 @@ function slotSection(row, ctx) {
     actions.push(chip);
   }
   if (row.showSuggest) {
-    const b = el('button', 'suggest-btn', [icon('i-spark'), el('span', null, 'What should I eat?')]);
+    const b = el('button', 'suggest-btn', [icon('i-spark'), el('span', null, 'What should I eat?'), costTag('suggest')]);
     b.type = 'button';
     b.addEventListener('click', () => onSuggest(row.slot));
     actions.push(b);

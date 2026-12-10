@@ -13,6 +13,11 @@ export function adminEmail(env = process.env) {
   return (env.ADMIN_EMAIL || '').trim().toLowerCase();
 }
 
+// The admin has unlimited credits and runs the user dashboard (api/admin.js).
+export function isAdmin(user, env = process.env) {
+  return isUnlimited(user, env);
+}
+
 export function isUnlimited(user, env = process.env) {
   const admin = adminEmail(env);
   const email = (user?.email || '').trim().toLowerCase();
@@ -94,4 +99,39 @@ export function tokenMatches(token, hash) {
 export function parseGrant(v) {
   const n = Number(v);
   return Number.isInteger(n) && n >= 1 && n <= MAX_GRANT ? n : null;
+}
+
+// Credits the admin may set a balance to: a whole number 0..MAX_BALANCE, else null.
+export const MAX_BALANCE = 1000;
+export function parseBalance(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 && n <= MAX_BALANCE ? n : null;
+}
+
+/*
+ * Approve (granting `amount` credits) or decline a pending request.
+ * Returns { ok: true, status, granted, balance } or { ok: false, error }.
+ * The row is claimed first, so a double submit can't grant twice.
+ */
+export async function decideRequest(supabase, request, approve, amount, log) {
+  const granted = approve ? parseGrant(amount) : 0;
+  if (approve && !granted) return { ok: false, error: `Credits must be a whole number from 1 to ${MAX_GRANT}` };
+  const status = approve ? 'approved' : 'declined';
+  const { data: claimed, error } = await supabase.from('credit_requests')
+    .update({ status, granted, decided_at: new Date().toISOString() })
+    .eq('id', request.id).eq('status', 'pending').select('id');
+  if (error) return { ok: false, error: error.message };
+  if (!claimed?.length) return { ok: false, error: 'This request was already decided' };
+  if (!approve) {
+    log?.info('declined', { request: request.id });
+    return { ok: true, status, granted: 0, balance: null };
+  }
+  const { data: balance, error: e } = await supabase.rpc('add_ai_credits', { p_user: request.user_id, p_n: granted });
+  if (e) {
+    await supabase.from('credit_requests').update({ status: 'pending', granted: 0, decided_at: null }).eq('id', request.id);
+    return { ok: false, error: `Credits were not added: ${e.message}` };
+  }
+  log?.info('approved', { request: request.id, granted, balance });
+  return { ok: true, status, granted, balance };
 }

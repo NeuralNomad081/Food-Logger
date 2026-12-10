@@ -16,6 +16,8 @@ import { USUAL_BY_ACTIVITY } from './activity.js';
 import { replay, migrateGoalHistory, upsertGoalHistory, celebrationsDue, mergeSeen, BADGES } from './game.js';
 import { renderToday, slotsView, suggestHistoryRow, suggestIdeaRow, suggestSkeletons, suggestError, renderProgress, flower, icon, setFlowerPhoto, trainingCard, trainingTile, cheatCard, cheatOptions } from './screens.js';
 import { queueOverlay, xpFloat } from './celebrate.js';
+import { costTag } from './aicost.js';
+import { openUsers, resetUsers } from './users.js';
 
 const log = createLogger('app');
 
@@ -301,6 +303,9 @@ window.addEventListener('ai-credits', e => {
 function renderCredits() {
   const pill = $('hdr-credits');
   const box = $('profile-credits');
+  // Unlimited means the admin: no cost tags, and the user dashboard.
+  document.body.classList.toggle('ai-unlimited', !!credits?.unlimited);
+  $('users-btn').hidden = !credits?.unlimited;
   if (!credits || credits.unlimited) {
     pill.hidden = true;
     box.hidden = true;
@@ -347,6 +352,7 @@ async function requestMoreCredits(btn) {
 }
 
 $('hdr-credits').addEventListener('click', openProfile);
+$('users-btn').addEventListener('click', () => { closeProfile(); openUsers(); });
 
 function renderThemeChoice() {
   const current = window.foodlogTheme?.get() || 'system';
@@ -478,6 +484,7 @@ els.signoutBtn.addEventListener('click', async () => {
 // Drop everything belonging to the signed-out user.
 function resetSignedOutUI() {
   closeOnboardingSilently();
+  resetUsers();
   closeEditor();
   closePlanEditor();
   for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('flat-sheet'), $('detail-sheet'), $('suggest-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
@@ -988,6 +995,7 @@ async function loadIdeas(state) {
   }
 }
 
+$('suggest-more').append(' ', costTag('suggest'));
 $('suggest-more').addEventListener('click', () => { if (suggestState) loadIdeas(suggestState); });
 
 function slotHandlers() {
@@ -1432,12 +1440,14 @@ function renderAiBox() {
   const a = draft?.analysis;
   const busy = a?.status === 'analyzing' || analyzing.has(draft?.id);
   els.analyzeBtn.hidden = draft?.mode === 'new' || busy || !hasImage(draft);
-  els.analyzeBtn.textContent = a?.status === 'done' ? 'Estimate again' : 'Estimate calories';
+  els.analyzeBtn.replaceChildren(el('span', 'label', a?.status === 'done' ? 'Estimate again' : 'Estimate calories'), costTag('estimate'));
   els.aiFoods.hidden = true;
   els.aiSummary.innerHTML = '';
   $('ai-box').querySelector('.flower')?.remove();
   if (draft?.mode === 'new' && !draft.analysis) {
-    els.aiSummary.textContent = 'Calories and macros are estimated from the photo after you save.';
+    els.aiSummary.replaceChildren(
+      el('span', null, hasImage(draft) ? 'Calories and macros are estimated from the photo after you save. ' : 'Calories and macros are estimated from the photo after you save.'),
+      ...(hasImage(draft) ? [costTag('estimate')] : []));
     return;
   }
   if (busy) {

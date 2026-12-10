@@ -158,6 +158,7 @@
         </div>
       </div>
       <button class="sheet-option" id="goals-btn"><svg class="icon"><use href="#i-target"/></svg><span>Daily goals<small class="muted">Set them or calculate from your details</small></span></button>
+      <button class="sheet-option" id="users-btn" hidden><svg class="icon"><use href="#i-user"/></svg><span>Manage users<small class="muted">Invite, remove and set AI credits</small></span></button>
       <button class="sheet-option" id="export-btn"><svg class="icon"><use href="#i-download"/></svg><span>Export data<small class="muted">All meals and photos as JSON</small></span></button>
       <button class="sheet-option" id="signout-btn"><svg class="icon"><use href="#i-signout"/></svg><span>Sign out</span></button>
       <button class="sheet-option cancel" id="profile-close">Close</button>
@@ -245,6 +246,16 @@
       <button class="sheet-option" id="plan-new-manual"><svg class="icon"><use href="#i-pencil"/></svg><span>Write my own<small class="muted">Type your meals; AI fills in the nutrition</small></span></button>
       <button class="sheet-option cancel" id="plan-new-cancel">Cancel</button>
     </div>
+  </div>
+
+  <!-- Manage users (admin only): users.js -->
+  <div id="users-screen" class="editor" role="dialog" aria-labelledby="users-title" hidden>
+    <header class="editor-header">
+      <button id="users-close" class="text-btn">Close</button>
+      <h2 id="users-title">Users</h2>
+      <button id="users-refresh" class="text-btn primary">Refresh</button>
+    </header>
+    <div class="editor-body users-body" id="users-body"></div>
   </div>
 
   <!-- Goal calculator -->
@@ -376,7 +387,7 @@
       <section class="ai-box" id="ai-box" aria-live="polite">
         <div id="ai-summary" class="ai-summary"></div>
         <div id="ai-foods" class="ai-foods" hidden></div>
-        <button id="analyze-btn" class="secondary-btn" hidden>Estimate again</button>
+        <button id="analyze-btn" class="secondary-btn" hidden><span class="label">Estimate again</span></button>
       </section>
 
       <button id="editor-delete" class="danger-btn" hidden>Delete meal</button>

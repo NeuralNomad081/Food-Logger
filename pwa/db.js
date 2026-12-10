@@ -423,6 +423,11 @@ export const FoodAPI = {
     return this.callApi('/api/credits', { action: 'request', note });
   },
 
+  // Admin dashboard (api/admin.js): { action, ... } -> { users }.
+  async admin(body) {
+    return log.time(`admin ${body.action}`, () => this.callApi('/api/admin', body));
+  },
+
   // POST JSON to one of our functions with the user's token.
   async callApi(path, body) {
     const session = await this.getSession();
