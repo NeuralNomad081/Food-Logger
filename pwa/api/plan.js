@@ -16,6 +16,7 @@ import { describeProfile } from '../goals.js';
 import { normalizeDays, stripOff, betterFit, fitDayToTarget, dayTotalsOf, retryPrompt, SLOTS, SLOT_LABEL, WEEKDAYS, MAX_DAYS } from '../plans.js';
 import { parseSuggest, suggestPrompt } from '../suggest.js';
 import { newRid, makeLogger, missingEnv, serviceClient, verifyUser, groqJSON } from './_shared.js';
+import { chargeCredit, noCredits } from './_credits.js';
 
 const SHAPE = `Respond with ONLY a JSON object, exactly:
 {"days": [{"label": "string", "meals": [{"slot": "breakfast" | "lunch" | "snack" | "dinner", "name": "dish or meal name", "items": [{"name": "food", "quantity": "household measure and grams, e.g. 1 katori (150 g)", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}]}]}]}
@@ -116,6 +117,16 @@ export default async function handler(req, res) {
     return fail(400, "action must be 'generate', 'estimate' or 'suggest'");
   }
 
+  // One credit per request, whatever retries it takes; refunded on any failure.
+  let credit;
+  try {
+    credit = await chargeCredit(supabase, user, res, log);
+  } catch (err) {
+    return fail(500, 'Could not check AI credits', { detail: err.message });
+  }
+  if (!credit.ok) return noCredits(res, rid);
+  const failAI = async (status, error, meta) => { await credit.refund(); return fail(status, error, meta); };
+
   try {
     const { data } = await groqJSON({ system, user: prompt, maxTokens, temperature: action === 'generate' ? 0.6 : action === 'suggest' ? 0.8 : 0.2, log });
     if (action === 'suggest') {
@@ -127,11 +138,11 @@ export default async function handler(req, res) {
         return fit.off ? { ...fit.day.meals[0], off: fit.off } : fit.day.meals[0];
       });
       log.info('done', { slot: suggest.slot, count: suggest.count, returned: ideas.length });
-      if (!ideas.length) return fail(502, 'The AI returned no ideas, try again');
+      if (!ideas.length) return failAI(502, 'The AI returned no ideas, try again');
       return res.status(200).json({ ideas });
     }
     let days = stripOff(normalizeDays(data.days));
-    if (!days.length) return fail(502, 'The AI returned an empty plan, try again');
+    if (!days.length) return failAI(502, 'The AI returned an empty plan, try again');
     if (action === 'generate' && meta.goals?.calories) {
       const target = { calories: meta.goals.calories, protein_g: meta.goals.protein_g };
       let fits = days.map(d => fitDayToTarget(d, target));
@@ -162,6 +173,6 @@ export default async function handler(req, res) {
     log.info('done', { days: days.length });
     return res.status(200).json({ days });
   } catch (err) {
-    return fail(502, 'Could not build the plan, try again', { detail: err.message });
+    return failAI(502, 'Could not build the plan, try again', { detail: err.message });
   }
 }

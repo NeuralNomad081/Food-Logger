@@ -214,6 +214,8 @@ function showView(name) {
   if (name === 'auth') mountScene(els.authView); else unmountScene(els.authView);
   $('tabs').hidden = !signedIn;
   $('header-game').hidden = !signedIn;
+  if (signedIn) loadCredits();
+  else { credits = null; renderCredits(); }
   document.body.classList.toggle('signed-in', signedIn);
   if (signedIn) {
     setTab(currentTab, false);
@@ -271,8 +273,80 @@ function openProfile() {
       .map(([n, v, u]) => el('div', 'pg', [el('span', 'pg-val', `${fmt(v)}`), el('span', 'muted', `${n} ${u}`)]))
     : [el('p', 'muted', 'No goals yet. Set a calorie goal to start your streak.')]));
   renderThemeChoice();
+  renderCredits();
   $('profile-sheet').hidden = false;
+  loadCredits();
 }
+
+/* ---------- AI credits ---------- */
+
+// { unlimited, balance, pending }, or null until loaded.
+let credits = null;
+
+async function loadCredits() {
+  try {
+    credits = await FoodAPI.creditStatus();
+  } catch (err) {
+    log.warn('could not load AI credits:', err.message);
+  }
+  renderCredits();
+}
+
+// Every AI call reports the new balance (db.js noteCredits).
+window.addEventListener('ai-credits', e => {
+  credits = { pending: false, ...credits, ...e.detail };
+  renderCredits();
+});
+
+function renderCredits() {
+  const pill = $('hdr-credits');
+  const box = $('profile-credits');
+  if (!credits || credits.unlimited) {
+    pill.hidden = true;
+    box.hidden = true;
+    return;
+  }
+  const n = credits.balance;
+  const empty = n <= 0;
+  pill.hidden = false;
+  pill.classList.toggle('empty', empty);
+  pill.querySelector('.n').textContent = String(n);
+  const label = `${n} AI credit${n === 1 ? '' : 's'} left`;
+  pill.title = label;
+  pill.setAttribute('aria-label', label);
+
+  const action = credits.pending
+    ? el('p', 'credits-note', 'Request sent. You’ll get more credits once it’s approved.')
+    : empty ? el('button', 'secondary-btn', 'Request more credits') : null;
+  if (action?.tagName === 'BUTTON') {
+    action.type = 'button';
+    action.addEventListener('click', () => requestMoreCredits(action));
+  }
+  box.replaceChildren(
+    el('div', 'credits-head', [
+      el('span', 'credits-count', `${n}`),
+      el('span', '', [el('b', '', empty ? 'Out of AI credits' : label), el('small', 'muted',
+        empty ? 'Photo estimates, reviews, plans and meal ideas need a credit.'
+          : 'Each photo estimate, day review, plan or meal idea uses one.')]),
+    ]),
+    ...(action ? [action] : []),
+  );
+  box.hidden = false;
+}
+
+async function requestMoreCredits(btn) {
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  try {
+    credits = await FoodAPI.requestCredits();
+    toast('Request sent');
+  } catch (err) {
+    toast(`Could not send the request: ${err.message}`, 4000);
+  }
+  renderCredits();
+}
+
+$('hdr-credits').addEventListener('click', openProfile);
 
 function renderThemeChoice() {
   const current = window.foodlogTheme?.get() || 'system';

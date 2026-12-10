@@ -24,6 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { sumFoods } from '../nutrition.js';
 import { lookupFoods } from './_lookup.js';
 import { getProductsByBarcode } from './_off.js';
+import { chargeCredit, noCredits, NO_CREDITS_MESSAGE } from './_credits.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
@@ -107,6 +108,21 @@ export default async function handler(req, res) {
   if (entryErr || !entry) return fail(404, 'Entry not found', { detail: entryErr?.message });
   if (!entry.image_path) return fail(400, 'Entry has no image');
 
+  let credit;
+  try {
+    credit = await chargeCredit(supabase, userData.user, res, log);
+  } catch (err) {
+    return fail(500, 'Could not check AI credits', { detail: err.message });
+  }
+  if (!credit.ok) {
+    await supabase.from('entries')
+      .update({ analysis: { status: 'error', error: NO_CREDITS_MESSAGE, code: 'no_credits' } })
+      .eq('id', entryId)
+      .eq('user_id', userId)
+      .neq('analysis->>status', 'done');
+    return noCredits(res, rid);
+  }
+
   const tDownload = Date.now();
   const { data: imgBlob, error: imgErr } = await supabase.storage
     .from('meals')
@@ -117,6 +133,7 @@ export default async function handler(req, res) {
       .eq('id', entryId)
       .eq('user_id', userId)
       .neq('analysis->>status', 'done'); // a failed retry keeps the earlier estimate
+    await credit.refund();
     return fail(500, 'Could not load image', { detail: imgErr?.message, path: entry.image_path });
   }
   const b64 = Buffer.from(await imgBlob.arrayBuffer()).toString('base64');
@@ -208,6 +225,7 @@ export default async function handler(req, res) {
       .eq('id', entryId)
       .eq('user_id', userId)
       .neq('analysis->>status', 'done'); // a failed retry keeps the earlier estimate
+    await credit.refund();
     return res.status(502).json({ error: 'AI analysis failed, try again', requestId: rid });
   }
 
@@ -215,7 +233,10 @@ export default async function handler(req, res) {
     .update({ analysis })
     .eq('id', entryId)
     .eq('user_id', userId);
-  if (saveErr) return fail(500, 'Could not save analysis', { detail: saveErr.message });
+  if (saveErr) {
+    await credit.refund();
+    return fail(500, 'Could not save analysis', { detail: saveErr.message });
+  }
 
   log.info('done', { entryId, calories: analysis.calories, confidence: analysis.confidence });
   return res.status(200).json(analysis);

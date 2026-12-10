@@ -40,6 +40,22 @@ function assertOk(error, context) {
   throw err;
 }
 
+// The server reports the AI credit balance in an X-AI-Credits header on
+// every AI call; pass it on to the app as an 'ai-credits' event.
+function noteCredits(v) {
+  if (v === null || v === undefined || v === '') return;
+  const detail = v === 'unlimited' ? { unlimited: true, balance: null } : { unlimited: false, balance: Number(v) };
+  if (!detail.unlimited && !Number.isFinite(detail.balance)) return;
+  window.dispatchEvent(new CustomEvent('ai-credits', { detail }));
+}
+
+// An Error carrying the server's error code (e.g. 'no_credits').
+function apiError(message, code) {
+  const err = new Error(message);
+  if (code) err.code = code;
+  return err;
+}
+
 export const FoodAPI = {
   isConfigured,
 
@@ -393,6 +409,20 @@ export const FoodAPI = {
     return log.time('hevy', () => this.callApi('/api/hevy', { days }));
   },
 
+  /* ---------- AI credits ---------- */
+
+  // { unlimited, balance, pending }
+  async creditStatus() {
+    const out = await this.callApi('/api/credits', { action: 'status' });
+    noteCredits(out.unlimited ? 'unlimited' : out.balance);
+    return out;
+  },
+
+  // Ask the admin for more credits; returns the new status.
+  async requestCredits(note = '') {
+    return this.callApi('/api/credits', { action: 'request', note });
+  },
+
   // POST JSON to one of our functions with the user's token.
   async callApi(path, body) {
     const session = await this.getSession();
@@ -408,9 +438,10 @@ export const FoodAPI = {
     } catch {
       throw new Error('Could not reach the server. Check your connection and try again.');
     }
+    noteCredits(res.headers.get('X-AI-Credits'));
     if (!res.ok) {
       log.error(`${path} HTTP ${res.status}:`, out.error || '(no body)', out.requestId ? `requestId=${out.requestId}` : '');
-      throw new Error(out.error || `Request failed (${res.status})`);
+      throw apiError(out.error || `Request failed (${res.status})`, out.code);
     }
     return out;
   },
@@ -432,6 +463,7 @@ export const FoodAPI = {
           body: JSON.stringify({ entryId }),
         });
         body = await res.json().catch(() => ({}));
+        noteCredits(res.headers.get('X-AI-Credits'));
       } catch (err) {
         // Offline or the function never answered.
         await this.markAnalysisFailed(entryId, 'Could not reach the server');
@@ -441,7 +473,7 @@ export const FoodAPI = {
         log.error(`analyze HTTP ${res.status}:`, body.error || '(no body)', body.requestId ? `requestId=${body.requestId}` : '');
         const message = body.error || `Analysis failed (${res.status})`;
         await this.markAnalysisFailed(entryId, message, body.requestId);
-        throw new Error(message);
+        throw apiError(message, body.code);
       }
       log.info(`analysis done: ${body.calories} kcal, confidence=${body.confidence}`);
       return body; // analysis object

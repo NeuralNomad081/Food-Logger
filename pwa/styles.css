@@ -1092,6 +1092,17 @@ button:active:not(:disabled) { transform: scale(.96); }
 }
 .streak-pill.pop { animation: pop .5s cubic-bezier(.3, 1.6, .5, 1); }
 .level-pill .icon { color: var(--xp); fill: var(--xp); stroke: var(--xp); }
+.credits-pill { border: 0; color: inherit; cursor: pointer; }
+.credits-pill .icon { color: var(--basil); }
+.credits-pill.empty { color: var(--muted); }
+.credits-pill.empty .icon { color: var(--muted); }
+.credits-box { margin: 0 0 8px; padding: 12px; border-radius: var(--r-lg); background: var(--paper); }
+.credits-head { display: flex; align-items: center; gap: 12px; }
+.credits-head > span:last-child { display: flex; flex-direction: column; }
+.credits-head small { font-size: var(--fs-sm); }
+.credits-count { font-family: var(--display); font-weight: 800; font-size: 28px; min-width: 2ch; text-align: center; color: var(--basil); }
+.credits-box .secondary-btn { width: 100%; margin-top: 10px; }
+.credits-note { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--muted); }
 .avatar-btn { background: var(--surface); box-shadow: var(--shadow-card); width: 40px; height: 40px; }
 @keyframes pop { 40% { transform: scale(1.18); } }
 

@@ -6,9 +6,11 @@
  * (user_metadata.tz, set by the app) is in the 11 PM hour, reviews today's
  * meals with AI unless that day already has a review from tonight's run.
  * Hobby plans start a run up to 15 minutes late, so it lands 23:00-23:15.
+ * The review is free, but skipped for users who have run out of AI credits.
  */
 import { handleSchedule } from '@vercel/schedules';
 import { reviewDay } from './_review.js';
+import { creditBalance, isUnlimited } from './_credits.js';
 import { hevyAllowed, workoutsSince, syncActivity, syncFromDay } from './_hevy.js';
 import {
   newRid, makeLogger, missingEnv, serviceClient, validTimeZone, localDate, localHour, dayBounds,
@@ -63,6 +65,10 @@ export const POST = handleSchedule(async metadata => {
       }
     }
     try {
+      if (!isUnlimited(user) && (await creditBalance(supabase, user)) <= 0) {
+        log.info('skipped, no credits', { user: user.id.slice(0, 8) });
+        continue;
+      }
       const r = await reviewDay(supabase, {
         userId: user.id, day, tz, metadata: user.user_metadata, trigger: 'nightly', log,
       });

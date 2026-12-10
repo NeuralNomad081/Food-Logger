@@ -65,6 +65,7 @@
     <div class="header-game" id="header-game" hidden>
       <span class="pill streak-pill" id="hdr-streak" title="Day streak"><svg class="icon"><use href="#i-flame"/></svg><span class="n">0</span></span>
       <span class="pill level-pill" id="hdr-level" title="Level"><svg class="icon"><use href="#i-star"/></svg><span class="n">1</span></span>
+      <button class="pill credits-pill" id="hdr-credits" hidden><svg class="icon"><use href="#b-bolt"/></svg><span class="n">0</span></button>
       <button id="profile-btn" class="icon-btn avatar-btn" aria-label="Profile and settings"><svg class="icon"><use href="#i-user"/></svg></button>
     </div>
   </header>
@@ -147,6 +148,7 @@
         <div><h2 class="sheet-title" id="profile-title">Your profile</h2><p class="muted" id="profile-email"></p></div>
       </div>
       <div class="profile-goals" id="profile-goals"></div>
+      <div class="credits-box" id="profile-credits" hidden></div>
       <div class="theme-row">
         <span class="field-label" id="theme-label">Appearance</span>
         <div class="segmented three" id="theme-choice" role="radiogroup" aria-labelledby="theme-label">

@@ -263,6 +263,84 @@ $$;
 revoke execute on function public.activate_meal_plan(uuid) from public, anon;
 grant execute on function public.activate_meal_plan(uuid) to authenticated;
 
+-- ============ AI credits ============
+-- Every account except the admin (ADMIN_EMAIL on the server) gets 5 AI
+-- credits; each AI call (photo estimate, day review, plan, suggestion) spends
+-- one. Balances change only through the functions below, which only the
+-- server (service role) may call. Users can read their own balance.
+
+create table if not exists public.ai_credits (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  balance    int not null default 5 check (balance >= 0),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.ai_credits enable row level security;
+
+drop policy if exists "ai_credits_select_own" on public.ai_credits;
+create policy "ai_credits_select_own" on public.ai_credits
+  for select to authenticated using ((select auth.uid()) = user_id);
+
+-- Requests for more credits, approved or declined by the admin from an email
+-- link. Server-only: no client policies, because the row holds the link's
+-- token hash.
+create table if not exists public.credit_requests (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  email       text not null,
+  note        text not null default '',
+  token_hash  text not null,
+  status      text not null default 'pending' check (status in ('pending', 'approved', 'declined')),
+  granted     int not null default 0,
+  created_at  timestamptz not null default now(),
+  decided_at  timestamptz
+);
+
+alter table public.credit_requests enable row level security;
+
+create unique index if not exists credit_requests_one_pending
+  on public.credit_requests (user_id) where status = 'pending';
+
+-- Spend one credit. Returns the new balance, or -1 when there was none left.
+-- A first call creates the row with the default 5.
+create or replace function public.spend_ai_credit(p_user uuid)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare b int;
+begin
+  insert into public.ai_credits (user_id) values (p_user) on conflict (user_id) do nothing;
+  update public.ai_credits set balance = balance - 1, updated_at = now()
+   where user_id = p_user and balance > 0
+   returning balance into b;
+  return coalesce(b, -1);
+end;
+$$;
+
+-- Add credits (a refund after a failed AI call, or an approved request).
+-- Returns the new balance.
+create or replace function public.add_ai_credits(p_user uuid, p_n int)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare b int;
+begin
+  insert into public.ai_credits as c (user_id, balance) values (p_user, 5 + greatest(p_n, 0))
+  on conflict (user_id) do update set balance = c.balance + greatest(p_n, 0), updated_at = now()
+  returning c.balance into b;
+  return b;
+end;
+$$;
+
+revoke execute on function public.spend_ai_credit(uuid) from public, anon, authenticated;
+revoke execute on function public.add_ai_credits(uuid, int) from public, anon, authenticated;
+grant execute on function public.spend_ai_credit(uuid) to service_role;
+grant execute on function public.add_ai_credits(uuid, int) to service_role;
+
 -- ============ hardening ============
 -- Supabase's auto-RLS event-trigger handler; API roles never call it directly.
 do $$ begin
