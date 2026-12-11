@@ -25,8 +25,11 @@ import { sumFoods } from '../nutrition.js';
 import { lookupFoods } from './_lookup.js';
 import { getProductsByBarcode } from './_off.js';
 import { chargeCredit, noCredits, NO_CREDITS_MESSAGE } from './_credits.js';
+import { groqChat, parseModelJSON } from './_groq.js';
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+// A claim older than this belongs to a request that died; a new one may take over.
+// Covers the Groq deadline (60 s) plus image download and food lookups.
+const CLAIM_STALE_MS = 120_000;
 const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 
 const PROMPT = `You are a nutritionist identifying the foods in a meal photo and estimating how much of each is there.
@@ -108,9 +111,57 @@ export default async function handler(req, res) {
   if (entryErr || !entry) return fail(404, 'Entry not found', { detail: entryErr?.message });
   if (!entry.image_path) return fail(400, 'Entry has no image');
 
+  // Claim the entry so a double tap or a second device can't run (and pay
+  // for) the same estimate twice. Released in the finally below.
+  const claim = await claimEntry(supabase, entryId, userId, log);
+  if (!claim.ok) {
+    return res.status(409).json({ error: 'This meal is already being estimated', code: 'in_progress', requestId: rid });
+  }
+  try {
+    return await analyzeEntry({ supabase, res, log, rid, fail, entry, entryId, userId, user: userData.user });
+  } finally {
+    await claim.release();
+  }
+}
+
+/*
+ * Atomically set entries.analysis_claimed_at when it is empty or stale.
+ * { ok: true, release } on success, { ok: false } when another request holds
+ * it. If the column is missing (schema not applied yet) the claim is skipped
+ * rather than blocking every estimate.
+ */
+async function claimEntry(supabase, entryId, userId, log) {
+  const now = new Date();
+  const stale = new Date(now.getTime() - CLAIM_STALE_MS).toISOString();
+  const { data, error } = await supabase.from('entries')
+    .update({ analysis_claimed_at: now.toISOString() })
+    .eq('id', entryId)
+    .eq('user_id', userId)
+    .or(`analysis_claimed_at.is.null,analysis_claimed_at.lt."${stale}"`)
+    .select('id');
+  if (error) {
+    log.warn('claim skipped', { detail: error.message });
+    return { ok: true, release: async () => {} };
+  }
+  if (!data?.length) {
+    log.info('already in progress', { entryId });
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    release: async () => {
+      const { error: e } = await supabase.from('entries')
+        .update({ analysis_claimed_at: null })
+        .eq('id', entryId).eq('user_id', userId);
+      if (e) log.warn('claim release failed', { detail: e.message });
+    },
+  };
+}
+
+async function analyzeEntry({ supabase, res, log, rid, fail, entry, entryId, userId, user }) {
   let credit;
   try {
-    credit = await chargeCredit(supabase, userData.user, res, log);
+    credit = await chargeCredit(supabase, user, res, log);
   } catch (err) {
     return fail(500, 'Could not check AI credits', { detail: err.message });
   }
@@ -154,42 +205,27 @@ export default async function handler(req, res) {
   const model = process.env.GROQ_MODEL || DEFAULT_MODEL;
   let analysis;
   try {
-    const tGroq = Date.now();
-    const groqRes = await fetch(GROQ_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        max_tokens: 1500,
-        response_format: { type: 'json_object' },
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'text', text: `${PROMPT}\n\n${context}` },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
-          ],
-        }],
-      }),
-    });
-
-    if (!groqRes.ok) {
-      const errBody = await groqRes.text();
-      log.error('groq error', { status: groqRes.status, body: errBody.slice(0, 500) });
-      throw new Error(`Groq API error (${groqRes.status})`);
-    }
-
-    const completion = await groqRes.json();
+    const { completion, attempts, groq_ms } = await groqChat({
+      model,
+      temperature: 0.2,
+      max_tokens: 1500,
+      response_format: { type: 'json_object' },
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: `${PROMPT}\n\n${context}` },
+          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
+        ],
+      }],
+    }, { log });
     log.info('groq ok', {
       model,
-      groq_ms: Date.now() - tGroq,
+      groq_ms,
+      attempts,
       prompt_tokens: completion.usage?.prompt_tokens,
       completion_tokens: completion.usage?.completion_tokens,
     });
-    const parsed = JSON.parse(completion.choices[0].message.content);
+    const parsed = parseModelJSON(completion.choices?.[0]?.message?.content);
 
     const text = (v, max) => {
       const t = String(v ?? '').trim().slice(0, max);

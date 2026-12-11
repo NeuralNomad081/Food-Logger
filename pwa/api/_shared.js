@@ -4,8 +4,8 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
+import { groqChat, parseModelJSON } from './_groq.js';
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 
 export function textModel() {
@@ -50,38 +50,24 @@ export async function verifyUser(supabase, req) {
 }
 
 // Ask a Groq text model for a JSON object. Throws on any failure.
+// Timeouts and retries live in _groq.js.
 export async function groqJSON({ system, user, maxTokens = 2000, temperature = 0.3, log }) {
   const model = textModel();
-  const t = Date.now();
-  const res = await fetch(GROQ_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model,
-      temperature,
-      max_tokens: maxTokens,
-      response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    }),
-  });
-  if (!res.ok) {
-    log?.error('groq error', { status: res.status, body: (await res.text()).slice(0, 500) });
-    throw new Error(`Groq API error (${res.status})`);
-  }
-  const completion = await res.json();
+  const { completion, attempts, groq_ms } = await groqChat({
+    model,
+    temperature,
+    max_tokens: maxTokens,
+    response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+  }, { log });
   log?.info('groq ok', {
     model,
-    groq_ms: Date.now() - t,
+    groq_ms,
+    attempts,
     prompt_tokens: completion.usage?.prompt_tokens,
     completion_tokens: completion.usage?.completion_tokens,
   });
-  const content = completion.choices?.[0]?.message?.content || '';
-  // Some models wrap JSON in a <think> block or code fence despite the format.
-  const json = content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(?:json)?/g, '').trim();
-  return { data: JSON.parse(json), model };
+  return { data: parseModelJSON(completion.choices?.[0]?.message?.content), model };
 }
 
 /* ---------- time zones ---------- */

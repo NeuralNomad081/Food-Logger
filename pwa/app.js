@@ -1771,11 +1771,12 @@ async function runAnalysis(entryId) {
   } catch (err) {
     log.error(err);
     toast(err.message);
-    result = { status: 'error', error: err.message };
+    // Already running elsewhere: keep what the entry shows and pick up the result on refresh.
+    result = err.code === 'in_progress' ? null : { status: 'error', error: err.message };
   } finally {
     analyzing.delete(entryId);
   }
-  if (draft && draft.id === entryId) {
+  if (result && draft && draft.id === entryId) {
     draft.analysis = result;
     draft.analysisDirty = false; // a fresh estimate replaces any edits
     renderAiBox();

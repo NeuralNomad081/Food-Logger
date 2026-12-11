@@ -78,6 +78,29 @@ do $$ begin
   end if;
 end $$;
 
+-- Set by api/analyze.js while an estimate runs, so a double tap or a second
+-- device can't run (and pay for) it twice. A claim older than 2 minutes is
+-- treated as abandoned.
+alter table public.entries add column if not exists analysis_claimed_at timestamptz;
+
+-- The user's most used tags, counted in the database instead of shipping
+-- every entry's tags to the browser.
+create or replace function public.top_tags(n int default 14)
+returns table (tag text, uses bigint)
+language sql stable security invoker
+set search_path = ''
+as $$
+  select t.tag, count(*) as uses
+  from public.entries e, unnest(e.tags) as t(tag)
+  where e.user_id = (select auth.uid())
+  group by t.tag
+  order by uses desc, t.tag
+  limit least(greatest(coalesce(n, 14), 1), 50);
+$$;
+
+revoke execute on function public.top_tags(int) from public, anon;
+grant execute on function public.top_tags(int) to authenticated;
+
 -- ============ foods (nutrition reference) ============
 -- Per-100 g values from USDA FoodData Central (fndds, sr_legacy), the
 -- Indian Nutrient Databank (indb), IFCT 2017 (ifct) and Open Food Facts

@@ -331,6 +331,10 @@ export const FoodAPI = {
   /* ---------- tags ---------- */
 
   async getTopTags(limit = 14) {
+    const { data: top, error: rpcErr } = await sb.rpc('top_tags', { n: limit });
+    if (!rpcErr) return (top || []).map(r => r.tag);
+    // Fallback until public.top_tags exists in the live project.
+    log.warn('top_tags rpc failed, counting in the browser:', rpcErr.message);
     const { data, error } = await sb.from('entries').select('tags');
     assertOk(error, 'getTopTags:');
     const counts = new Map();
@@ -477,7 +481,8 @@ export const FoodAPI = {
       if (!res.ok) {
         log.error(`analyze HTTP ${res.status}:`, body.error || '(no body)', body.requestId ? `requestId=${body.requestId}` : '');
         const message = body.error || `Analysis failed (${res.status})`;
-        await this.markAnalysisFailed(entryId, message, body.requestId);
+        // Another request (a second tap or device) is estimating it: leave the entry alone.
+        if (body.code !== 'in_progress') await this.markAnalysisFailed(entryId, message, body.requestId);
         throw apiError(message, body.code);
       }
       log.info(`analysis done: ${body.calories} kcal, confidence=${body.confidence}`);
