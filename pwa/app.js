@@ -18,6 +18,7 @@ import { renderToday, slotsView, suggestHistoryRow, suggestIdeaRow, suggestSkele
 import { queueOverlay, xpFloat } from './celebrate.js';
 import { costTag } from './aicost.js';
 import { openUsers, resetUsers } from './users.js';
+import { mealTimes, previewText, DAYLOG_MAX_TURNS } from './daylog.js';
 
 const log = createLogger('app');
 
@@ -485,9 +486,11 @@ els.signoutBtn.addEventListener('click', async () => {
 function resetSignedOutUI() {
   closeOnboardingSilently();
   resetUsers();
+  daylog.messages = [];
+  daylog.preview = null;
   closeEditor();
   closePlanEditor();
-  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('flat-sheet'), $('detail-sheet'), $('suggest-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
+  for (const sheet of [els.sourceSheet, els.goalsSheet, $('cheat-sheet'), $('flat-sheet'), $('detail-sheet'), $('suggest-sheet'), $('daylog-sheet'), els.lightbox, $('calc'), $('plan-source-sheet'), $('profile-sheet')]) sheet.hidden = true;
   suggestState = null;
   clearPinned();
   entriesCache = [];
@@ -1331,6 +1334,7 @@ const ESC_CLOSERS = [
   ['cheat-sheet', closeCheatSheet],
   ['detail-sheet', closeDetail],
   ['suggest-sheet', closeSuggestSheet],
+  ['daylog-sheet', () => closeDaylog()],
   ['goals-sheet', () => $('goals-cancel').click()],
   ['source-sheet', () => $('source-cancel').click()],
   ['plan-source-sheet', () => $('plan-new-cancel').click()],
@@ -1885,6 +1889,205 @@ export async function logCopy({ meal, analysis, tags = [], note = '' }) {
   toast('Logged');
   return entry;
 }
+
+/* ---------- log by typing ---------- */
+// The user types what they ate; /api/daylog asks follow-ups or returns
+// meals; nothing is saved until "Log" on the preview. Guardrails (foods
+// and amounts must come from the user's words) are checked server-side.
+
+const daylog = { messages: [], preview: null, busy: false, offset: 0 };
+
+function daylogDayKey() {
+  return addDays(localDayKey(), daylog.offset);
+}
+
+function openDaylog() {
+  els.sourceSheet.hidden = true;
+  if (!daylog.messages.length) resetDaylog();
+  $('daylog-sheet').hidden = false;
+  setTimeout(() => $('daylog-input').focus(), 60);
+}
+
+function closeDaylog() {
+  if (daylog.busy) return;
+  $('daylog-sheet').hidden = true;
+}
+
+function resetDaylog() {
+  daylog.messages = [];
+  daylog.preview = null;
+  $('daylog-input').value = '';
+  drawDaylog();
+}
+
+function setDaylogDay(offset) {
+  daylog.offset = offset;
+  for (const b of document.querySelectorAll('.daylog-day')) {
+    b.setAttribute('aria-checked', String(Number(b.dataset.offset) === offset));
+  }
+}
+
+function bubble(who, children) {
+  return el('div', `daylog-msg ${who}`, children);
+}
+
+function previewCard(p) {
+  const total = sumFoods(p.meals);
+  const meals = p.meals.map(m => el('div', 'daylog-meal', [
+    el('div', 'daylog-meal-head', [
+      el('span', null, `${MEAL_LABEL[m.slot]}${m.title ? ` · ${m.title}` : ''}`),
+      el('span', 'muted', `${fmt(m.calories)} kcal`),
+    ]),
+    el('ul', 'daylog-foods', m.foods.map(f => el('li', null, [
+      el('span', 'daylog-food-name', [
+        el('span', null, f.name),
+        el('small', 'muted', [f.quantity || (f.grams ? `${fmt(f.grams)} g` : ''),
+          f.serving_from === 'label' ? el('span', 'daylog-assumed', 'label serving')
+            : f.amount === 'assumed' ? el('span', 'daylog-assumed', 'typical serving') : null]),
+        f.matched_name ? el('small', 'muted daylog-src', `${SOURCE_LABELS[f.source] || f.source}: ${f.matched_name}`) : null,
+      ]),
+      el('span', 'daylog-food-kcal', `${fmt(f.calories)} kcal · ${fmt(f.protein_g)} g P`),
+    ]))),
+  ]));
+  const notes = [];
+  if (p.assumptions?.length) {
+    notes.push(el('div', 'daylog-note', [el('strong', null, 'Assumed'), el('ul', null, p.assumptions.map(a => el('li', null, a)))]));
+  }
+  if (p.dropped?.length) {
+    notes.push(el('div', 'daylog-note warn', [el('strong', null, 'Left out'),
+      el('p', null, `${p.dropped.join(', ')} ${p.dropped.length === 1 ? "wasn't" : "weren't"} in your words, so I left ${p.dropped.length === 1 ? 'it' : 'them'} out. Mention ${p.dropped.length === 1 ? 'it' : 'them'} again if you ate ${p.dropped.length === 1 ? 'it' : 'them'}.`)]));
+  }
+  const logBtn = el('button', 'primary-btn daylog-log', `Log ${p.meals.length} meal${p.meals.length === 1 ? '' : 's'}`);
+  logBtn.type = 'button';
+  logBtn.addEventListener('click', logDaylog);
+  return el('div', 'daylog-preview', [
+    ...meals,
+    el('div', 'daylog-total', `Total ${fmt(total.calories)} kcal · P ${fmt(total.protein_g)} · C ${fmt(total.carbs_g)} · F ${fmt(total.fat_g)} g`),
+    ...notes,
+    el('p', 'muted daylog-hint', 'Something off? Type a correction below, or log now and edit any meal later.'),
+    logBtn,
+  ]);
+}
+
+function drawDaylog(state = null) {
+  const thread = $('daylog-thread');
+  const kids = [];
+  if (!daylog.messages.length) {
+    kids.push(bubble('bot', [el('p', null, 'Tell me what you ate, meal by meal. Amounts help; where you leave them out I\'ll use a typical serving and show it.')]));
+  }
+  for (const m of daylog.messages) {
+    if (m.role === 'user') kids.push(bubble('user', [el('p', null, m.text)]));
+    else if (m.questions) kids.push(bubble('bot', [el('p', null, 'A quick check before I log this:'), el('ul', null, m.questions.map(q => el('li', null, q)))]));
+  }
+  if (daylog.preview) kids.push(previewCard(daylog.preview));
+  if (state?.working) kids.push(bubble('bot working', [el('p', null, 'Reading your meals…')]));
+  if (state?.error) kids.push(bubble('bot error', [el('p', null, state.error)]));
+  thread.replaceChildren(...kids);
+  thread.scrollTop = thread.scrollHeight;
+
+  const turns = daylog.messages.filter(m => m.role === 'user').length;
+  const full = turns >= DAYLOG_MAX_TURNS;
+  $('daylog-input').disabled = daylog.busy || full;
+  $('daylog-send').disabled = daylog.busy || full;
+  $('daylog-input').placeholder = full ? 'Start over to change more' : daylog.preview ? 'Type a correction, e.g. "only 1 apple"' : turns ? 'Your answer' : 'breakfast – 1 cup coffee with toned milk, no sugar; lunch – …; dinner – 2 apples';
+  $('daylog-send').firstChild.textContent = turns ? 'Send' : 'Read my meals';
+  $('daylog-reset').hidden = !daylog.messages.length || daylog.busy;
+}
+
+async function sendDaylog(text) {
+  if (daylog.busy) return;
+  const sent = { role: 'user', text };
+  daylog.messages.push(sent);
+  const before = daylog.preview;
+  daylog.preview = null;
+  daylog.busy = true;
+  drawDaylog({ working: true });
+  try {
+    // Assistant turns go back as plain text: the questions asked, or the
+    // preview, so a correction can revise it.
+    const history = daylog.messages.map(m => ({
+      role: m.role,
+      text: m.role === 'user' ? m.text : m.questions ? m.questions.join('\n') : m.text,
+    }));
+    const out = await FoodAPI.dayLog(history);
+    if (out.questions?.length) {
+      daylog.messages.push({ role: 'assistant', questions: out.questions });
+    } else {
+      daylog.preview = { meals: out.meals, assumptions: out.assumptions || [], dropped: out.dropped || [] };
+      daylog.messages.push({ role: 'assistant', text: previewText(out.meals) });
+    }
+    daylog.busy = false;
+    drawDaylog();
+  } catch (err) {
+    log.warn('daylog failed:', err.message);
+    daylog.messages = daylog.messages.filter(m => m !== sent); // let them resend it
+    daylog.preview = before;
+    $('daylog-input').value = text;
+    daylog.busy = false;
+    drawDaylog({ error: err.message });
+  }
+}
+
+async function logDaylog() {
+  const p = daylog.preview;
+  if (!p || daylog.busy) return;
+  daylog.busy = true;
+  drawDaylog();
+  const times = mealTimes(daylogDayKey(), p.meals.map(m => m.slot));
+  let logged = 0;
+  try {
+    for (const [i, m] of p.meals.entries()) {
+      await FoodAPI.createEntry({
+        id: crypto.randomUUID(),
+        timestamp: times[i],
+        meal: m.slot,
+        tags: [],
+        // The user's own words, so the entry shows what they wrote.
+        note: m.foods.map(f => f.said).filter(Boolean).join(', ').slice(0, 300),
+        barcodes: [],
+        analysis: {
+          status: 'done', model: 'text', foods: m.foods, ...sumFoods(m.foods),
+          confidence: m.foods.every(f => f.amount === 'user') ? 'high' : 'medium',
+          analyzed_at: new Date().toISOString(),
+        },
+      }, null, null);
+      logged++;
+    }
+  } catch (err) {
+    log.error(err);
+    p.meals = p.meals.slice(logged);
+    daylog.busy = false;
+    drawDaylog({ error: logged
+      ? `Logged ${logged}, but the rest failed: ${err.message}. Tap Log to try the rest again.`
+      : `Could not log: ${err.message}` });
+    if (logged) refresh();
+    return;
+  }
+  daylog.busy = false;
+  resetDaylog();
+  $('daylog-sheet').hidden = true;
+  toast(`Logged ${logged} meal${logged === 1 ? '' : 's'}`);
+  await refresh();
+}
+
+$('source-daylog').addEventListener('click', openDaylog);
+$('daylog-close').addEventListener('click', closeDaylog);
+$('daylog-reset').addEventListener('click', resetDaylog);
+$('daylog-sheet').addEventListener('click', e => { if (e.target === $('daylog-sheet')) closeDaylog(); });
+for (const b of document.querySelectorAll('.daylog-day')) {
+  b.addEventListener('click', () => setDaylogDay(Number(b.dataset.offset)));
+}
+$('daylog-send').append(' ', costTag('daylog'));
+$('daylog-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('daylog-input').value.trim();
+  if (!text) return;
+  $('daylog-input').value = '';
+  sendDaylog(text);
+});
+$('daylog-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('daylog-form').requestSubmit(); }
+});
 
 /* ---------- export ---------- */
 

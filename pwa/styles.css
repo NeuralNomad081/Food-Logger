@@ -2538,3 +2538,38 @@ body.ai-unlimited .cost-tag { display: none; }
 .users-request-actions { display: flex; align-items: center; gap: 8px; }
 .users-request-actions > button { flex: 1; margin-top: 0; min-height: 40px; }
 .users-remove { align-self: flex-start; min-height: 32px; padding: 0; color: var(--chili); font-size: var(--fs-sm); }
+
+/* ---------- Log by typing ---------- */
+.daylog-sheet { height: calc(100dvh - 40px - var(--safe-top)); }
+.daylog-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.daylog-days { display: flex; gap: 4px; padding: 3px; border-radius: 99px; background: var(--wash); }
+.daylog-day {
+  min-height: 32px; padding: 0 12px; border: none; border-radius: 99px;
+  background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 600;
+}
+.daylog-day[aria-checked="true"] { background: var(--surface); color: var(--ink, inherit); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.daylog-thread { flex: 1; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
+.daylog-msg { max-width: 88%; padding: 10px 14px; border-radius: 18px; font-size: var(--fs-sm); line-height: 1.45; }
+.daylog-msg p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.daylog-msg ul { margin: 6px 0 0; padding-left: 18px; }
+.daylog-msg.user { align-self: flex-end; background: var(--basil); color: var(--on-basil); border-bottom-right-radius: 6px; }
+.daylog-msg.bot { align-self: flex-start; background: var(--wash); border-bottom-left-radius: 6px; }
+.daylog-msg.working p { animation: pulse 1.2s ease-in-out infinite; }
+.daylog-msg.error { color: var(--danger, #b3261e); }
+.daylog-preview { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg, 16px); }
+.daylog-meal-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+.daylog-foods { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.daylog-foods li { display: flex; justify-content: space-between; gap: 10px; font-size: var(--fs-sm); }
+.daylog-food-name { display: flex; flex-direction: column; min-width: 0; }
+.daylog-food-name small { font-size: var(--fs-xs); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.daylog-src { font-size: 11px; opacity: .85; }
+.daylog-food-kcal { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.daylog-assumed { padding: 1px 7px; border-radius: 99px; background: var(--basil-soft); color: var(--basil); font-weight: 600; }
+.daylog-total { font-size: var(--fs-sm); font-weight: 700; padding-top: 8px; border-top: 1px solid var(--line); }
+.daylog-note { font-size: var(--fs-xs); padding: 8px 10px; border-radius: var(--r-md); background: var(--wash); }
+.daylog-note ul { margin: 4px 0 0; padding-left: 16px; }
+.daylog-note.warn { background: color-mix(in srgb, #e8a33d 18%, transparent); }
+.daylog-hint { font-size: var(--fs-xs); }
+.daylog-form { display: flex; flex-direction: column; gap: 8px; }
+.daylog-input { resize: none; min-height: 72px; line-height: 1.4; font: inherit; font-size: 16px; }
+@media (prefers-reduced-motion: reduce) { .daylog-msg.working p { animation: none; } }

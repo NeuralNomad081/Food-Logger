@@ -5,6 +5,7 @@
 import { MAIN_SLOTS } from './budgets.js';
 import { SLOT_LABEL } from './plans.js';
 import { NUTRIENT_KEYS } from './nutrition.js';
+import { fencedInline } from './api/_guard.js';
 
 export const SUGGEST_MAX_COUNT = 4;
 export const SUGGEST_MAX_AVOID = 12;
@@ -50,6 +51,6 @@ export function suggestPrompt({ slot, budget, avoid, count }, contextLines = [])
     ...contextLines,
     `Write ${count} different ${slot} (${SLOT_LABEL[slot]}) meal${count > 1 ? 's' : ''} for one sitting, each sized to ${size.join(', ')}.`,
     `Return one day labelled "idea" holding all ${count} meals, each with "slot": "${slot}".`,
-    avoid.length ? `Already suggested, don't repeat: ${avoid.join('; ')}.` : null,
+    avoid.length ? `Already suggested, don't repeat: ${fencedInline(avoid.join('; '), 1200)}` : null,
   ].filter(Boolean).join('\n');
 }

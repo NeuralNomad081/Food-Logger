@@ -170,6 +170,7 @@
     <div class="sheet" role="dialog" aria-label="Add a photo">
       <button class="sheet-option" id="source-camera"><svg class="icon"><use href="#i-camera"/></svg>Take photo</button>
       <button class="sheet-option" id="source-gallery"><svg class="icon"><use href="#i-image"/></svg>Choose from library</button>
+      <button class="sheet-option" id="source-daylog"><svg class="icon"><use href="#i-pencil"/></svg><span>Type what I ate<small class="muted">Describe a meal or your whole day</small></span></button>
       <button class="sheet-option cancel" id="source-cancel">Cancel</button>
     </div>
   </div>
@@ -217,6 +218,26 @@
       <div id="suggest-body" class="suggest-body"></div>
       <button type="button" class="secondary-btn" id="suggest-more" hidden>Show different ideas</button>
       <button type="button" class="sheet-option cancel" id="suggest-close">Close</button>
+    </div>
+  </div>
+
+  <!-- "Log my day": type everything eaten, review the meals, then log them -->
+  <div id="daylog-sheet" class="sheet-backdrop" hidden>
+    <div class="sheet daylog-sheet" role="dialog" aria-labelledby="daylog-title">
+      <div class="daylog-top">
+        <h2 class="sheet-title" id="daylog-title">Log by typing</h2>
+        <div class="daylog-days" role="radiogroup" aria-label="Day">
+          <button type="button" class="daylog-day" data-offset="0" role="radio" aria-checked="true">Today</button>
+          <button type="button" class="daylog-day" data-offset="-1" role="radio" aria-checked="false">Yesterday</button>
+        </div>
+      </div>
+      <div id="daylog-thread" class="daylog-thread" aria-live="polite"></div>
+      <form id="daylog-form" class="daylog-form">
+        <textarea id="daylog-input" class="input daylog-input" rows="3" maxlength="1500" placeholder="breakfast – 1 cup coffee with toned milk, no sugar; lunch – …; dinner – 2 apples" aria-label="What did you eat?"></textarea>
+        <button type="submit" class="primary-btn" id="daylog-send">Read my meals</button>
+      </form>
+      <button type="button" class="text-btn" id="daylog-reset" hidden>Start over</button>
+      <button type="button" class="sheet-option cancel" id="daylog-close">Close</button>
     </div>
   </div>
 

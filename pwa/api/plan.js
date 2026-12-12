@@ -17,10 +17,12 @@ import { normalizeDays, stripOff, betterFit, fitDayToTarget, dayTotalsOf, retryP
 import { parseSuggest, suggestPrompt } from '../suggest.js';
 import { newRid, makeLogger, missingEnv, serviceClient, verifyUser, groqJSON } from './_shared.js';
 import { chargeCredit, noCredits } from './_credits.js';
+import { GUARD_RULE, fenced } from './_guard.js';
 
 const SHAPE = `Respond with ONLY a JSON object, exactly:
 {"days": [{"label": "string", "meals": [{"slot": "breakfast" | "lunch" | "snack" | "dinner", "name": "dish or meal name", "items": [{"name": "food", "quantity": "household measure and grams, e.g. 1 katori (150 g)", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}]}]}]}
-Numbers are for the stated quantity. Use realistic values from food-composition data (IFCT/INDB for Indian foods, USDA otherwise).`;
+Numbers are for the stated quantity. Use realistic values from food-composition data (IFCT/INDB for Indian foods, USDA otherwise).
+${GUARD_RULE}`;
 
 const DIET_RULE = `- Strictly follow the diet preference (vegetarian: no meat, fish or egg; eggetarian: eggs allowed; vegan: no dairy, egg or honey; jain: also no onion, garlic or root vegetables) and avoid anything listed as avoided or allergic.`;
 const CUISINE_RULE = `- Use the preferred cuisine, everyday ingredients and simple home cooking; vary meals across days.`;
@@ -81,9 +83,9 @@ export default async function handler(req, res) {
     const labels = n === 7 ? WEEKDAYS : Array.from({ length: n }, (_, i) => `Day ${i + 1}`);
     system = GENERATE;
     contextLines = [
-      `Person: ${describeProfile(meta.profile)}`,
+      fenced('Person', describeProfile(meta.profile), 600),
       `Daily targets: ${targetsLine(meta.goals)}`,
-      req.body?.notes ? `Their notes: ${String(req.body.notes).slice(0, 500)}` : null,
+      req.body?.notes ? fenced('Their notes', req.body.notes, 500) : null,
     ].filter(Boolean);
     prompt = [
       ...contextLines.slice(0, 2),
@@ -101,7 +103,7 @@ export default async function handler(req, res) {
     }).filter(Boolean);
     if (!text.length) return fail(400, 'Write at least one meal');
     system = ESTIMATE;
-    prompt = `Person: ${describeProfile(meta.profile)}\n\nTheir plan:\n${text.join('\n\n')}`;
+    prompt = `${fenced('Person', describeProfile(meta.profile), 600)}\n\n${fenced('Their plan', text.join('\n\n'), 4500 * text.length)}`;
     maxTokens = 1500 * text.length + 500;
   } else if (action === 'suggest') {
     const parsed = parseSuggest(req.body);
@@ -109,7 +111,7 @@ export default async function handler(req, res) {
     suggest = parsed.value;
     system = SUGGEST;
     prompt = suggestPrompt(suggest, [
-      `Person: ${describeProfile(meta.profile)}`,
+      fenced('Person', describeProfile(meta.profile), 600),
       `Daily targets: ${targetsLine(meta.goals)}`,
     ]);
     maxTokens = 900 * suggest.count + 300;

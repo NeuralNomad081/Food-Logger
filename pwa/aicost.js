@@ -10,6 +10,7 @@ export const AI_COST = {
   review: 1,   // a day review you ask for (api/review)
   plan: 1,     // create a plan, or work out a typed plan's nutrition (api/plan)
   suggest: 1,  // a batch of meal ideas (api/plan suggest)
+  daylog: 1,   // meals read from typed text (api/daylog); a reply that only asks questions is free
 };
 
 export function costText(action) {

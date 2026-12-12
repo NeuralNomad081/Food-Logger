@@ -6,7 +6,7 @@ Food Logger: mobile-first PWA. The user snaps a meal photo and tags it, and a Gr
 
 - `pwa/`: the whole app, and the Vercel project root (run `vercel` from here, not the repo root)
   - `index.html`, `styles.css`, `app.js` (UI and app logic), `db.js` (the `FoodAPI` data layer over Supabase), `logger.js`, `config.js`, `sw.js`, `manifest.webmanifest`
-  - `api/`: server code, Vercel serverless functions (Node, ESM): `analyze.js`, `review.js`, `plan.js`, `nightly-review.js`, `hevy.js`. Files prefixed `_` (`_hevy.js`, `_shared.js`, …) are shared modules, not functions.
+  - `api/`: server code, Vercel serverless functions (Node, ESM): `analyze.js`, `review.js`, `plan.js`, `daylog.js`, `nightly-review.js`, `hevy.js`. Files prefixed `_` (`_hevy.js`, `_shared.js`, …) are shared modules, not functions.
 - `supabase/schema.sql`: the database schema, RLS and storage policies. It is the source of truth and there is no migrations folder.
 
 ## Hard rules
@@ -16,6 +16,7 @@ Food Logger: mobile-first PWA. The user snaps a meal photo and tags it, and a Gr
 - **Keep secrets server-side.** `SUPABASE_SERVICE_ROLE_KEY` and `GROQ_API_KEY` live only in Vercel env vars and are read in `api/analyze.js`. `config.js` holds the public anon/publishable key, which is safe to commit because RLS protects the data.
 - **Every user-data access goes through RLS.** The client uses the anon key and the user's session. The service-role client in `api/analyze.js` bypasses RLS, so it must keep scoping queries to the verified user's id.
 - **Schema changes:** edit `supabase/schema.sql` and keep it re-runnable (`if not exists`, `drop policy if exists`). Write RLS policies with `(select auth.uid())`, not a bare `auth.uid()` (a Supabase performance advisor rule). The change must also be applied to the live Supabase project, which is a separate step.
+- **User text in prompts goes through `fenced()` / `fencedInline()` from `api/_guard.js`**, and the system prompt includes `GUARD_RULE`. Check model output before saving it (see `verifyReply` in `daylog.js`).
 - Storage paths are `<user_id>/<entry_id>.jpg` (and a thumbnail) in the private `meals` bucket. Storage policies key on the first folder segment, so don't change this shape.
 
 ## Conventions
@@ -34,6 +35,6 @@ Food Logger: mobile-first PWA. The user snaps a meal photo and tags it, and a Gr
 cd pwa && npm install && npx vercel dev   # static app + /api/analyze on localhost:3000
 ```
 
-`npx serve pwa` works for everything except `/api/analyze`. Pure modules (`game.js`, `activity.js`, `nutrition.js`, `plans.js`, `budgets.js`, `habits.js`, `suggest.js`, `api/_hevy.js`, the importers) have tests: `node --test tests/`. There is no linter or CI. To verify a change, run the app in a browser and exercise the flow you touched: sign in, add an entry, wait for the analysis, edit, delete, export.
+`npx serve pwa` works for everything except `/api/analyze`. Pure modules (`game.js`, `activity.js`, `nutrition.js`, `plans.js`, `budgets.js`, `habits.js`, `suggest.js`, `daylog.js`, `api/_guard.js`, `api/_hevy.js`, the importers) have tests: `node --test tests/`. There is no linter or CI. To verify a change, run the app in a browser and exercise the flow you touched: sign in, add an entry, wait for the analysis, edit, delete, export.
 
 Deploy: `cd pwa && vercel --prod`.

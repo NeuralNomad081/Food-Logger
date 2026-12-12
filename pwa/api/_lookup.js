@@ -1,11 +1,14 @@
 /*
  * Resolve the vision model's foods against public.foods (via the
  * search_foods RPC) and scale per-100 g values to the estimated grams.
- * Priority per food: scanned barcode product → branded product (off) →
- * Indian recipe (indb) → generic food (USDA fndds/sr_legacy, IFCT) →
- * the model's own estimate. Underscore prefix: not a Vercel route.
+ * Priority per food: scanned barcode product → branded product (off, then
+ * a live Open Food Facts search when opts.liveOff) → Indian recipe (indb) →
+ * generic food (USDA fndds/sr_legacy, IFCT) → the model's own estimate.
+ * A branded match must name what was said (productScore), not just share
+ * the brand. Underscore prefix: not a Vercel route.
  */
 import { clampGrams, scaleFood, NUTRIENT_KEYS } from '../nutrition.js';
+import { productScore, liveOffMatch } from './_off.js';
 
 export const MATCH_THRESHOLD = 0.45;
 // Candidates fetched per search; the first that passes every check wins.
@@ -74,6 +77,7 @@ export function resolveFood(item, match) {
       source: match.source,
       food_id: match.id,
       matched_name: match.brand ? `${match.brand} ${match.name}` : match.name,
+      serving_g: Number(match.serving_g) > 0 ? Number(match.serving_g) : null,
     }, g);
   }
   const own = nutrients(item);
@@ -100,16 +104,16 @@ async function search(supabase, q, sources, name, log) {
   }
 }
 
-async function findMatch(supabase, item, products, log) {
+async function findMatch(supabase, item, products, log, opts) {
   const product = Number.isInteger(item.product) ? products[item.product - 1] : null;
   if (product) return { ...product, score: 1 };
   const tiers = [
-    item.brand ? { q: `${item.brand} ${item.name}`, sources: ['off'], named: () => true } : null,
+    item.brand ? { q: `${item.brand} ${item.name}`, sources: ['off'], named: m => productScore(item.brand, item.name, m) !== null } : null,
     { q: item.name, sources: ['indb'], named: m => coversName(item.name, m.name) },
     { q: item.usda_query || item.name, sources: GENERIC_SOURCES,
       named: m => coversName(`${item.name} ${item.usda_query ?? ''}`, headOf(m.name)) },
   ].filter(Boolean);
-  for (const tier of tiers) {
+  for (const [i, tier] of tiers.entries()) {
     for (const match of await search(supabase, tier.q, tier.sources, item.name, log)) {
       if (!pickMatch([match]) || !tier.named(match)) continue;
       if (!isPlausible(item, match)) {
@@ -118,12 +122,18 @@ async function findMatch(supabase, item, products, log) {
       }
       return match;
     }
+    // A branded food not in our copy of Open Food Facts: ask OFF itself.
+    if (i === 0 && item.brand && opts?.liveOff) {
+      const live = await liveOffMatch(supabase, item, log, opts.offOpts);
+      if (live && isPlausible(item, live)) return live;
+      if (live) log.info('match rejected', { name: item.name, match: live.id, reason: 'calories' });
+    }
   }
   return null;
 }
 
-export async function lookupFoods(supabase, items, products, log) {
-  const foods = await Promise.all(items.map(async item => resolveFood(item, await findMatch(supabase, item, products, log))));
+export async function lookupFoods(supabase, items, products, log, opts = {}) {
+  const foods = await Promise.all(items.map(async item => resolveFood(item, await findMatch(supabase, item, products, log, opts))));
   const counts = {};
   for (const f of foods) counts[f.source] = (counts[f.source] || 0) + 1;
   log.info('lookup', counts);

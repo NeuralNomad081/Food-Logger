@@ -84,7 +84,7 @@ test('lookupFoods prefers an Indian recipe and skips the USDA search', async () 
 });
 
 test('lookupFoods searches brands in Open Food Facts first', async () => {
-  const sb = stubRpc({ off: { id: 'off:1', source: 'off', name: 'Maggi Masala', brand: 'Maggi', calories: 400, protein_g: 8, carbs_g: 60, fat_g: 15, score: 0.8 } });
+  const sb = stubRpc({ off: { id: 'off:1', source: 'off', name: 'Maggi Masala Noodles', brand: 'Maggi', calories: 400, protein_g: 8, carbs_g: 60, fat_g: 15, score: 0.8 } });
   const [f] = await lookupFoods(sb, [{ ...item, name: 'noodles', brand: 'Maggi', grams: 70 }], [], log());
   assert.equal(f.source, 'off');
   assert.equal(sb.calls[0].q, 'Maggi noodles');
@@ -156,4 +156,23 @@ test('lookupFoods rejects a generic food whose head words the model never said',
   const chole = { name: 'chole', quantity: '1 bowl', grams: 200, usda_query: 'Chickpea curry', brand: null, product: null, calories: 300, protein_g: 12, carbs_g: 40, fat_g: 10 };
   const [f] = await lookupFoods(sb, [chole], [], log());
   assert.equal(f.source, 'ai');
+});
+
+test('lookupFoods asks Open Food Facts live when a brand is not in the table', async () => {
+  const sb = { ...stubRpc({}), from: () => ({ upsert: async () => ({ error: null }) }) };
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ products: [{ code: '7', product_name: 'Mega Protein Bar', brands: 'Superyou', serving_quantity: 60,
+    nutriments: { 'energy-kcal_100g': 468, proteins_100g: 33, carbohydrates_100g: 40, fat_100g: 20 } }] }) });
+  const bar = { name: 'protein bar', brand: 'SuperYou', grams: 60, calories: 250, protein_g: 20, carbs_g: 25, fat_g: 9 };
+  const [f] = await lookupFoods(sb, [bar], [], log(), { liveOff: true, offOpts: { fetchImpl } });
+  assert.equal(f.source, 'off');
+  assert.equal(f.serving_g, 60);
+  assert.equal(f.calories, 280.8);
+  const [noLive] = await lookupFoods(sb, [bar], [], log());
+  assert.notEqual(noLive.source, 'off');
+});
+
+test('lookupFoods rejects a branded row that only shares the brand', async () => {
+  const sb = stubRpc({ off: { id: 'off:2', source: 'off', name: 'Amul Ghee', brand: 'Amul', calories: 900, protein_g: 0, carbs_g: 0, fat_g: 100, score: 0.6 } });
+  const [f] = await lookupFoods(sb, [{ ...item, name: 'protein milk', brand: 'Amul', grams: 250, calories: 150 }], [], log());
+  assert.notEqual(f.source, 'off');
 });

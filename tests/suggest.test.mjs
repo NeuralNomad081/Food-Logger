@@ -45,7 +45,7 @@ test('prompt carries the slot, size, count and avoid names', () => {
   assert.match(p, /2 different lunch/);
   assert.match(p, /650 kcal/);
   assert.match(p, /45 g protein/);
-  assert.match(p, /don't repeat: Dal chawal; Paneer wrap/);
+  assert.match(p, /don't repeat: <<<USER_TEXT Dal chawal; Paneer wrap USER_TEXT>>>/);
   assert.doesNotMatch(suggestPrompt({ ...value, avoid: [] }), /don't repeat/);
 });
 
