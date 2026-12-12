@@ -2588,3 +2588,10 @@ body.ai-unlimited .cost-tag { display: none; }
 .type-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .type-bar-go { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--basil); color: var(--on-basil); }
 .type-bar-go .icon { width: 18px; height: 18px; }
+
+.daylog-food-kcal { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.daylog-add {
+  min-height: 30px; padding: 0 10px; border: 1px solid var(--basil); border-radius: 99px;
+  background: var(--surface); color: var(--basil); font-size: var(--fs-xs); font-weight: 700;
+}
+.daylog-add:active { background: var(--basil-soft); }

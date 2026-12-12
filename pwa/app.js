@@ -18,7 +18,7 @@ import { renderToday, slotsView, suggestHistoryRow, suggestIdeaRow, suggestSkele
 import { queueOverlay, xpFloat } from './celebrate.js';
 import { costTag } from './aicost.js';
 import { openUsers, resetUsers } from './users.js';
-import { mealTimes, previewText, DAYLOG_MAX_TURNS } from './daylog.js';
+import { mealTimes, previewText, DAYLOG_MAX_TURNS, DAYLOG_SLOTS } from './daylog.js';
 
 const log = createLogger('app');
 
@@ -1932,6 +1932,36 @@ function bubble(who, children) {
   return el('div', `daylog-msg ${who}`, children);
 }
 
+// One food line in the preview: name, amount, where the numbers came from.
+function previewFood(f, action = null) {
+  return el('li', null, [
+    el('span', 'daylog-food-name', [
+      el('span', null, f.name),
+      el('small', 'muted', [f.quantity || (f.grams ? `${fmt(f.grams)} g` : ''),
+        f.serving_from === 'label' ? el('span', 'daylog-assumed', 'label serving')
+          : f.amount === 'assumed' ? el('span', 'daylog-assumed', 'typical serving') : null]),
+      f.matched_name ? el('small', 'muted daylog-src', `${SOURCE_LABELS[f.source] || f.source}: ${f.matched_name}`) : null,
+    ]),
+    el('span', 'daylog-food-kcal', [`${fmt(f.calories)} kcal · ${fmt(f.protein_g)} g P`, action]),
+  ]);
+}
+
+// Move a held-back food into its meal (made if missing) once the user taps Add.
+function addHeld(list, i) {
+  const p = daylog.preview;
+  const [u] = p[list].splice(i, 1);
+  if (!u) return;
+  let meal = p.meals.findLast(m => m.slot === u.slot);
+  if (!meal) {
+    meal = { slot: u.slot, title: '', foods: [] };
+    const after = p.meals.findLastIndex(m => DAYLOG_SLOTS.indexOf(m.slot) <= DAYLOG_SLOTS.indexOf(u.slot));
+    p.meals.splice(after + 1, 0, meal);
+  }
+  meal.foods.push(u.food);
+  Object.assign(meal, sumFoods(meal.foods));
+  drawDaylog();
+}
+
 function previewCard(p) {
   const total = sumFoods(p.meals);
   const meals = p.meals.map(m => el('div', 'daylog-meal', [
@@ -1939,31 +1969,37 @@ function previewCard(p) {
       el('span', null, `${MEAL_LABEL[m.slot]}${m.title ? ` · ${m.title}` : ''}`),
       el('span', 'muted', `${fmt(m.calories)} kcal`),
     ]),
-    el('ul', 'daylog-foods', m.foods.map(f => el('li', null, [
-      el('span', 'daylog-food-name', [
-        el('span', null, f.name),
-        el('small', 'muted', [f.quantity || (f.grams ? `${fmt(f.grams)} g` : ''),
-          f.serving_from === 'label' ? el('span', 'daylog-assumed', 'label serving')
-            : f.amount === 'assumed' ? el('span', 'daylog-assumed', 'typical serving') : null]),
-        f.matched_name ? el('small', 'muted daylog-src', `${SOURCE_LABELS[f.source] || f.source}: ${f.matched_name}`) : null,
-      ]),
-      el('span', 'daylog-food-kcal', `${fmt(f.calories)} kcal · ${fmt(f.protein_g)} g P`),
-    ]))),
+    el('ul', 'daylog-foods', m.foods.map(f => previewFood(f))),
   ]));
   const notes = [];
+  // Held back by the guardrails: shown, never logged unless the user adds them.
+  const heldNote = (list, cls, title, text) => {
+    if (!p[list]?.length) return;
+    notes.push(el('div', `daylog-note ${cls}`, [
+      el('strong', null, title),
+      el('p', null, text),
+      el('ul', 'daylog-foods', p[list].map((u, i) => {
+        const add = el('button', 'daylog-add', `+ ${MEAL_LABEL[u.slot]}`);
+        add.type = 'button';
+        add.setAttribute('aria-label', `Add ${u.food.name} to ${MEAL_LABEL[u.slot].toLowerCase()}`);
+        add.addEventListener('click', () => addHeld(list, i));
+        return previewFood(u.food, add);
+      })),
+    ]));
+  };
+  heldNote('unconfirmed', 'warn', 'Not sure about these', "I couldn't match them to your words, so they're not included. Add any you did have.");
+  heldNote('leftOut', '', 'Left out', 'You said no to these. Add any you did have.');
   if (p.assumptions?.length) {
     notes.push(el('div', 'daylog-note', [el('strong', null, 'Assumed'), el('ul', null, p.assumptions.map(a => el('li', null, a)))]));
   }
-  if (p.dropped?.length) {
-    notes.push(el('div', 'daylog-note warn', [el('strong', null, 'Left out'),
-      el('p', null, `${p.dropped.join(', ')}: I couldn't match ${p.dropped.length === 1 ? 'this' : 'these'} to what you typed, so ${p.dropped.length === 1 ? "it's" : "they're"} not included. Type ${p.dropped.length === 1 ? 'it' : 'them'} again if you ate ${p.dropped.length === 1 ? 'it' : 'them'}.`)]));
-  }
-  const logBtn = el('button', 'primary-btn daylog-log', `Log ${p.meals.length} meal${p.meals.length === 1 ? '' : 's'}`);
+  const n = p.meals.length;
+  const logBtn = el('button', 'primary-btn daylog-log', n ? `Log ${n} meal${n === 1 ? '' : 's'}` : 'Nothing to log yet');
   logBtn.type = 'button';
+  logBtn.disabled = !n;
   logBtn.addEventListener('click', logDaylog);
   return el('div', 'daylog-preview', [
     ...meals,
-    el('div', 'daylog-total', `Total ${fmt(total.calories)} kcal · P ${fmt(total.protein_g)} · C ${fmt(total.carbs_g)} · F ${fmt(total.fat_g)} g`),
+    n ? el('div', 'daylog-total', `Total ${fmt(total.calories)} kcal · P ${fmt(total.protein_g)} · C ${fmt(total.carbs_g)} · F ${fmt(total.fat_g)} g`) : null,
     ...notes,
     el('p', 'muted daylog-hint', 'Something off? Type a correction below, or log now and edit any meal later.'),
     logBtn,
@@ -2014,7 +2050,7 @@ async function sendDaylog(text) {
     if (out.questions?.length) {
       daylog.messages.push({ role: 'assistant', questions: out.questions });
     } else {
-      daylog.preview = { meals: out.meals, assumptions: out.assumptions || [], dropped: out.dropped || [] };
+      daylog.preview = { meals: out.meals || [], unconfirmed: out.unconfirmed || [], leftOut: out.leftOut || [], assumptions: out.assumptions || [] };
       daylog.messages.push({ role: 'assistant', text: previewText(out.meals) });
     }
     daylog.busy = false;

@@ -21,7 +21,10 @@ test('saidIn: finds the user words, ignores negated ones', () => {
   assert.equal(saidIn('toned milk coffee', DAY), true);
   assert.equal(saidIn('seed in purple grapes', DAY), true);
   assert.equal(saidIn('sugar', DAY), false); // "no sugar"
-  assert.equal(saidIn('coffee', 'no sugar coffee'), true);
+  // A negation covers the next two words, so this coffee is held back
+  // (and offered with an Add button) rather than risk logging the sugar.
+  assert.equal(saidIn('coffee', 'no sugar coffee'), false);
+  assert.equal(saidIn('coffee', 'coffee, no sugar'), true);
   assert.equal(saidIn('ghee', 'dal without any ghee'), false);
   assert.equal(saidIn('chicken', DAY), false);
   assert.equal(saidIn('pp', 'apple'), false); // whole words only
@@ -43,7 +46,9 @@ test('verifyReply drops foods the user never mentioned', () => {
     food({ name: 'Rice', said: undefined }),
   ] }] }, DAY);
   assert.deepEqual(r.meals[0].items.map(i => i.name), ['Apple']);
-  assert.deepEqual(r.dropped, ['Sugar', 'Chicken biryani', 'Ghee', 'Rice']);
+  assert.deepEqual(r.leftOut.map(x => [x.item.name, x.reason]), [['Sugar', 'negated']]);
+  // Never logged on their own: shown to the user to add if they did have them.
+  assert.deepEqual(r.unconfirmed.map(u => u.item.name), ['Chicken biryani', 'Ghee', 'Rice']);
 });
 
 test('verifyReply marks amounts the user did not give as assumed', () => {
@@ -139,6 +144,6 @@ test('verifyReply keeps apples quoted with a singular the user typed as plural',
   const r = verifyReply({ meals: [{ slot: 'dinner', foods: [
     food({ name: 'Apples, raw, with skin', said: 'apples with skin', amount_said: '2 apples' }),
   ] }] }, chat);
-  assert.equal(r.dropped.length, 0);
+  assert.equal(r.unconfirmed.length + r.leftOut.length, 0);
   assert.equal(r.meals[0].items[0].amount, 'user');
 });

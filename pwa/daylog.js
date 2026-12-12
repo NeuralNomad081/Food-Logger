@@ -4,20 +4,22 @@
  * confirms a preview. Pure: no DOM, no I/O. The browser uses the limits and
  * mealTimes; api/daylog.js uses the rest to check what the AI returned.
  *
- * Guardrails against made-up data (checked server-side in verifyReply):
- *   - every food carries "said", the user's own words for it; a food whose
- *     words are not in what the user typed, or that the user negated
- *     ("no sugar"), is dropped and reported back.
+ * Guardrails against made-up data (checked server-side in verifyReply,
+ * with the typo-tolerant matching in grounding.js):
+ *   - every food carries "said", the user's own words for it. A food the
+ *     user negated ("no sugar") is left out; one whose words can't be found
+ *     is held back as "unconfirmed" and only logged if the user taps Add.
  *   - an amount counts as the user's only when "amount_said" is in their
- *     text; anything else is marked as assumed and shown as such.
- *   - a brand is kept only when the user typed it (spacing aside:
- *     "super you" = SuperYou), so a label is never looked up for a brand
- *     they didn't name.
+ *     text, and a weight they typed ("250 ml") overrides the model's grams;
+ *     anything else is marked as assumed and shown as such.
+ *   - a brand is kept only when the user typed it, so a label is never
+ *     looked up for a brand they didn't name.
  *   - a nutrient the user stated ("24 g protein") is kept only when that
  *     number appears in their text.
  *   - slots, counts, lengths and numbers are clamped.
  */
 import { clampGrams, scaleFood, NUTRIENT_KEYS } from './nutrition.js';
+import { analyzeText, grounded, sharesWord, brandGrounded, explicitGrams } from './grounding.js';
 
 export const DAYLOG_SLOTS = ['breakfast', 'lunch', 'snack', 'dinner'];
 export const DAYLOG_MAX_TURNS = 4;       // user messages in one chat
@@ -56,68 +58,22 @@ export function parseMessages(body) {
 }
 
 /* ---------- checking the AI's reply ---------- */
+// All matching lives in grounding.js: forgiving about typos and form, strict
+// about numbers, negation and brands.
 
-// Lowercase words and numbers only, single-spaced, padded for whole-word search.
-export function normWords(s) {
-  return ` ${String(s ?? '').toLowerCase().replace(/(?<!\d)\.|\.(?!\d)/g, ' ').replace(/[^a-z0-9.]+/g, ' ').trim().replace(/\s+/g, ' ')} `;
-}
-
-const NEGATIONS = new Set(['no', 'without', 'zero', 'nil', 'skip', 'skipped', 'minus', 'not', 'except']);
-const FILLERS = new Set(['any', 'added', 'extra', 'the', 'a']);
-
-// Words that join a phrase but don't name food or amount.
-const LINKS = new Set(['with', 'and', 'of', 'in', 'on', 'for', 'some', 'my', 'had', 'ate', 'eat', 'the', 'a', 'an']);
-const tokensOf = s => normWords(s).trim().split(' ').filter(Boolean);
-
-// Same word, allowing plurals and small endings (skin/skins, apple/apples,
-// protien/protein is NOT the same). Numbers must match exactly.
-export function sameWord(a, b) {
-  if (a === b) return true;
-  if (/\d/.test(a) || /\d/.test(b)) return false;
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  if (long === `${short}s` || long === `${short}es`) return true;
-  return short.length >= 4 && long.startsWith(short) && long.length - short.length <= 2;
-}
-
-// Is the word at index i of toks negated ("no sugar", "without any sugar")?
-function negatedAt(toks, i) {
-  const w1 = toks[i - 1], w2 = toks[i - 2];
-  return NEGATIONS.has(w1) || (FILLERS.has(w1) && NEGATIONS.has(w2));
-}
-
-/*
- * Are these the user's own words? Either the phrase appears (word by word,
- * plurals allowed: "apples with skin" ~ "apples with skins"), or every
- * meaningful word of it appears somewhere in their messages ("apples" in one,
- * "skins" in a correction). Negated words ("no sugar") never count.
- */
+// Is span (said to be the user's words) in text? Thin wrapper for tests.
 export function saidIn(span, text) {
-  const needle = tokensOf(span);
-  if (!needle.length || needle.join('').length < 2) return false;
-  if (needle.some(w => NEGATIONS.has(w))) return false; // "no sugar" is not sugar
-  const hay = tokensOf(text);
-  for (let i = 0; i + needle.length <= hay.length; i++) {
-    if (needle.every((w, j) => sameWord(w, hay[i + j])) && !negatedAt(hay, i)) return true;
-  }
-  const content = needle.filter(w => !LINKS.has(w) && !NEGATIONS.has(w) && !FILLERS.has(w));
-  return content.length > 0 && content.every(w =>
-    hay.some((h, i) => sameWord(w, h) && !negatedAt(hay, i)));
+  return grounded(span, analyzeText(text)).ok;
 }
 
 // Numbers the user typed ("24gms" → 24, "1.5 cups" → 1.5).
 export function numbersIn(text) {
-  return new Set((String(text ?? '').match(/\d+(?:\.\d+)?/g) || []).map(Number));
+  return analyzeText(text).numbers;
 }
 
-const words = s => normWords(s).trim().split(' ').filter(w => w.length >= 3 && !/^\d/.test(w));
-const related = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
-
-// Does the food's name share a word with what the user said? Stops a food
+// Does the food's name keep a word of what the user said? Stops a food
 // being relabelled as something else ("said": "apples", "name": "biryani").
-export function nameMatchesSaid(name, said) {
-  const s = words(said);
-  return words(name).some(w => s.some(x => related(w, x)));
-}
+export const nameMatchesSaid = sharesWord;
 
 const str = (v, max) => {
   const t = String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
@@ -128,61 +84,90 @@ const num = (x, max) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.round(n * 10) / 10)) : 0;
 };
 
+// One food from the model, cleaned and clamped, checked against the user's text.
+function cleanFood(f, a) {
+  const name = str(f?.name, 80);
+  if (!name) return null;
+  const said = str(f?.said, 120);
+  const amountSaid = str(f?.amount_said, 60);
+  const amount = amountSaid && grounded(amountSaid, a).ok ? 'user' : 'assumed';
+  let grams = clampGrams(f?.grams);
+  const item = {
+    name,
+    quantity: str(f?.quantity, 60) || '',
+    grams,
+    usda_query: str(f?.usda_query, 80),
+    brand: (() => { const b = str(f?.brand, 80); return b && brandGrounded(b, a) ? b : null; })(),
+    said,
+    amount,
+    units: unitsOf(f?.units),
+  };
+  for (const k of NUTRIENT_KEYS) item[k] = num(f?.[k], MAX_FOOD_KCAL);
+  // A weight the user typed ("250 ml") wins over the model's grams; its
+  // numbers are rescaled to match.
+  const typed = amount === 'user' ? explicitGrams(amountSaid) : null;
+  if (typed && typed !== grams) {
+    const factor = grams ? typed / grams : null;
+    grams = item.grams = clampGrams(typed);
+    for (const k of NUTRIENT_KEYS) item[k] = factor ? Math.round(item[k] * factor * 10) / 10 : item[k];
+    if (!/\d/.test(item.quantity)) item.quantity = amountSaid;
+  }
+  physicalLimits(item);
+  // A stated number must be one the user actually typed.
+  // (Checked after the limits: an impossible stated number is not kept.)
+  item.stated = (Array.isArray(f?.stated) ? f.stated : [])
+    .filter(k => NUTRIENT_KEYS.includes(k) && a.numbers.has(item[k]));
+  // Where it stands: in the user's words, negated by them, or not found.
+  const g = said ? grounded(said, a) : { ok: false, reason: 'unmatched' };
+  const status = g.ok ? (sharesWord(name, said) ? 'ok' : 'unmatched') : g.reason === 'negated' ? 'negated' : 'unmatched';
+  return { item, status };
+}
+
+// What a food can physically hold: protein, carbs and fat weigh no more
+// than the food, and energy is at most 9 kcal per gram.
+export function physicalLimits(item) {
+  const g = Number(item.grams);
+  if (!(g > 0)) return item;
+  const macros = ['protein_g', 'carbs_g', 'fat_g'];
+  const total = macros.reduce((s, k) => s + item[k], 0);
+  if (total > g) for (const k of macros) item[k] = Math.round(item[k] * g / total * 10) / 10;
+  if (item.calories > g * MAX_KCAL_PER_G) item.calories = Math.round(g * MAX_KCAL_PER_G);
+  return item;
+}
+
 /*
  * Check the model's JSON against what the user typed (userText: all their
- * messages joined). -> { questions, meals: [{ slot, title, items }], assumptions, dropped }
- * items are ready for _lookup.js, plus { said, amount: 'user' | 'assumed', stated }.
+ * messages joined). -> { questions, meals, unconfirmed, leftOut, assumptions }
+ *   meals        [{ slot, title, items }] grounded in the user's words
+ *   unconfirmed  [{ slot, item }] foods the matcher could not place: shown
+ *                to the user to add with one tap, never logged on their own
+ *   leftOut      [{ slot, item, reason: 'negated' }] foods under a negation in the
+ *                user's text ("no sugar"): also only logged if the user adds them
+ * items are ready for _lookup.js, plus { said, amount: 'user' | 'assumed', units, stated }.
  * With final, questions are dropped: the model had its last chance to ask.
  */
 export function verifyReply(parsed, userText, { final = false } = {}) {
-  const numbers = numbersIn(userText);
-  const squashed = normWords(userText).replace(/ /g, '');
-  const dropped = [];
+  const a = analyzeText(userText);
   const meals = [];
+  const unconfirmed = [];
+  const leftOut = [];
   for (const m of (Array.isArray(parsed?.meals) ? parsed.meals : []).slice(0, MAX_MEALS)) {
     const slot = DAYLOG_SLOTS.includes(m?.slot) ? m.slot : 'snack';
     const items = [];
     for (const f of (Array.isArray(m?.foods) ? m.foods : []).slice(0, MAX_FOODS)) {
-      const name = str(f?.name, 80);
-      const said = str(f?.said, 120);
-      if (!name) continue;
-      if (!said || !saidIn(said, userText) || !nameMatchesSaid(name, said)) {
-        dropped.push(name);
-        continue;
-      }
-      const amountSaid = str(f?.amount_said, 60);
-      const amount = amountSaid && saidIn(amountSaid, userText) ? 'user' : 'assumed';
-      const grams = clampGrams(f?.grams);
-      const item = {
-        name,
-        quantity: str(f?.quantity, 60) || '',
-        grams,
-        usda_query: str(f?.usda_query, 80),
-        brand: brandSaid(str(f?.brand, 80), squashed),
-        said,
-        amount,
-        units: unitsOf(f?.units),
-      };
-      for (const k of NUTRIENT_KEYS) item[k] = num(f?.[k], MAX_FOOD_KCAL);
-      if (grams && item.calories > grams * MAX_KCAL_PER_G) item.calories = Math.round(grams * MAX_KCAL_PER_G);
-      // A stated number must be one the user actually typed.
-      item.stated = (Array.isArray(f?.stated) ? f.stated : [])
-        .filter(k => NUTRIENT_KEYS.includes(k) && numbers.has(item[k]));
-      items.push(item);
+      const c = cleanFood(f, a);
+      if (!c) continue;
+      if (c.status === 'ok') items.push(c.item);
+      else if (c.status === 'negated') { if (leftOut.length < MAX_FOODS) leftOut.push({ slot, item: c.item, reason: 'negated' }); }
+      else if (unconfirmed.length < MAX_FOODS) unconfirmed.push({ slot, item: c.item });
     }
     if (items.length) meals.push({ slot, title: str(m?.title, 60) || '', items });
   }
   const questions = final ? [] : (Array.isArray(parsed?.questions) ? parsed.questions : [])
     .map(q => str(q, 200)).filter(Boolean).slice(0, MAX_QUESTIONS);
   const assumptions = (Array.isArray(parsed?.assumptions) ? parsed.assumptions : [])
-    .map(a => str(a, 160)).filter(Boolean).slice(0, 10);
-  return { questions, meals, assumptions, dropped };
-}
-
-// The brand, if the user typed it; else null.
-function brandSaid(brand, squashedText) {
-  const b = normWords(brand).replace(/ /g, '');
-  return b.length >= 2 && squashedText.includes(b) ? brand : null;
+    .map(x => str(x, 160)).filter(Boolean).slice(0, 10);
+  return { questions, meals, unconfirmed, leftOut, assumptions };
 }
 
 // Count of packaged units (bars, scoops, bottles…), 0.25-20, else null.

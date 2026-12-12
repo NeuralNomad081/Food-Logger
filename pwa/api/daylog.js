@@ -4,7 +4,10 @@
  *
  * The "Log my day" chat. The AI reads what the user ate and either asks up
  * to 3 follow-up questions -> { questions }, or splits it into meals in the
- * order written -> { meals: [{ slot, title, foods, calories, protein_g, carbs_g, fat_g }], assumptions, dropped }.
+ * order written -> { meals: [{ slot, title, foods, calories, protein_g, carbs_g, fat_g }],
+ *   unconfirmed: [{ slot, food }], leftOut: [{ name, reason }], assumptions }.
+ * unconfirmed foods couldn't be matched to the user's words: the app shows
+ * them with an Add button and never logs them on its own.
  * Foods are looked up in public.foods like photo estimates (_lookup.js).
  *
  * Nothing is saved here: the app shows a preview and creates the entries
@@ -27,19 +30,28 @@ Respond with ONLY a JSON object, exactly:
  "meals": [{"slot": "breakfast" | "lunch" | "snack" | "dinner", "title": "short meal name",
    "foods": [{"name": "string", "said": "string", "amount_said": "string or null", "quantity": "string", "grams": number, "units": number or null, "usda_query": "string", "brand": "string or null", "stated": ["calories" | "protein_g" | "carbs_g" | "fat_g"], "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number}]}],
  "assumptions": ["string"]}
-Rules:
-- Log ONLY foods the person wrote. Never add anything they did not mention (no oil, sugar, sides or garnish), and respect "no ..." / "without ...".
-- "said" is the exact words the person used for that food, copied from their text, typos included (e.g. "seed in purple grapes"). "name" is the food's proper common name and must reuse at least one of those words.
-- Keep meals in the order the person wrote them. Slots: the morning meal is breakfast, midday lunch, the evening or night meal dinner; anything else (pre/post-workout, tea-time, between meals) is snack.
-- Read obvious typos and shorthand sensibly ("share" with milk and protein powder is a shake; "seed in" grapes means seedless). List each distinct food separately; for a shake or smoothie list each ingredient.
-- Amounts: when the person gives an amount, use exactly that amount and copy their words for it into "amount_said". When they give none, set "amount_said" to null and use one typical single serving (packaged products: one pack or one labelled serving, e.g. 1 bar, 1 scoop); say which in "quantity" with grams, e.g. "1 scoop (32 g)", and add one short line to "assumptions".
-- "grams" is the edible weight; drinks in ml count as grams. For a count of whole items use a typical medium size each (apple 180 g, banana 120 g, orange 150 g, egg 50 g, roti 40 g, grape 5 g), not a small one.
-- A correction from the person replaces what it corrects and keeps everything else from before (a correction about milk leaves the apples in).
-- "units" is how many packaged units the amount is: bars, scoops, sachets, bottles, packs, pieces (2 scoops → 2; no amount given → 1). Use null when the amount is in grams, ml, cups, glasses or bowls.
-- "brand": Indian brands are common (Amul, MuscleBlaze, SuperYou, Yoga Bar, Mother Dairy, Epigamia, Haldiram's, Britannia, Parle, Nestlé). Write the brand's usual spelling ("super you" → "SuperYou") and give "name" as the product type with any variant or flavour the person said ("Fermented yeast protein, chocolate").
-- "usda_query" describes the food USDA FoodData Central style, main noun first with the preparation ("Milk, reduced fat" or "Apples, raw, with skin"). "brand" only when the person names a brand, else null.
-- If the person gives a nutrient value for a food ("24 g protein"), use their number for that food and list its key in "stated"; otherwise "stated" is []. Other numbers are your own estimate for the portion.
-- Ask a question ONLY when you cannot log something sensibly: a food you cannot identify, or a meal you cannot tell apart. Never ask about amounts a typical serving covers, about cooking oil, or about brands. At most 3 short questions; when you ask, "meals" is [].
+
+How to read the text:
+- People type fast. Expect typos, merged or split words, phonetic and regional spellings, Hindi or Hinglish food names, missing punctuation, shorthand and run-on sentences. Read for what they meant, as a nutritionist would.
+- The whole conversation is one diary for one day. Later messages refine earlier ones: a correction changes only what it mentions and everything else stays as before. Answers to your questions fill in what you asked.
+- Meals go in the order they were described. Slot by time of day or by the person's own label: the morning meal is breakfast, midday lunch, evening or night dinner; anything else (pre/post-workout, tea-time, in between) is snack.
+
+What to log:
+- Only foods and drinks the person said they had. Never add anything they did not mention, and leave out anything they said they did not have ("no", "without", "-free").
+- One entry per distinct food. A mixed drink or dish they describe by its parts (a shake, a smoothie, a thali) is listed part by part.
+- "said": the person's own words for the food, copied from their text as they typed it, typos and all.
+- "name": the food's proper common name. When it differs from their words (a translation, a correction of spelling), keep one of their words in it, e.g. in brackets.
+- "brand": only when they name one, in the brand's usual spelling; else null. Put the product type, variant and flavour in "name".
+
+Amounts:
+- When they give an amount, use exactly that and copy their words for it into "amount_said". Otherwise "amount_said" is null: use one standard single serving (packaged products: one pack or labelled serving), say it in "quantity" with grams, and add one short line to "assumptions".
+- "grams" is the edible weight; drinks in ml count as grams. For a count of whole items use the standard medium-size unit weight from food-composition references (USDA FoodData Central or IFCT portion data).
+- "units": how many packaged or countable units the amount is (bars, scoops, sachets, bottles, packs, pieces, fruits); null when it is in grams, ml, cups, glasses or bowls.
+- "usda_query": the food USDA FoodData Central style, main noun first with the preparation.
+- If they give a nutrient value for a food ("24 g protein"), use their number for it and list its key in "stated"; otherwise "stated" is []. Other numbers are your estimate for the portion.
+
+Questions:
+- Ask ONLY when you cannot log something sensibly: a food you cannot identify even allowing for typos, or meals you cannot tell apart. Never ask about amounts a standard serving covers, cooking oil, or brands. At most 3 short questions; when you ask, "meals" is [].
 - If the text describes no food at all, return {"questions": ["What did you eat today?"], "meals": [], "assumptions": []}.`;
 
 const FINAL = 'This is the last turn: do not ask any questions. Log everything using sensible typical servings and list your assumptions.';
@@ -91,14 +103,16 @@ export default async function handler(req, res) {
   } catch (err) {
     return failAI(502, 'Could not read your meals, try again', { detail: err.message });
   }
-  if (reply.dropped.length) log.warn('foods dropped', { count: reply.dropped.length });
+  if (reply.unconfirmed.length || reply.leftOut.length) {
+    log.info('held back', { unconfirmed: reply.unconfirmed.length, left_out: reply.leftOut.length });
+  }
 
   if (reply.questions.length) {
     await credit.refund();
     log.info('questions', { count: reply.questions.length });
-    return res.status(200).json({ questions: reply.questions, dropped: reply.dropped });
+    return res.status(200).json({ questions: reply.questions });
   }
-  if (!reply.meals.length) {
+  if (!reply.meals.length && !reply.unconfirmed.length && !reply.leftOut.length) {
     return failAI(422, 'I could not find any food in that. Try listing each meal and what was in it.');
   }
 
@@ -108,8 +122,16 @@ export default async function handler(req, res) {
       const foods = looked.map((f, i) => applyStated(applyServing(f, m.items[i]), m.items[i]));
       return { slot: m.slot, title: m.title, foods, ...sumFoods(foods) };
     }));
+    // Looked up too, so a tap on Add logs real numbers; no live search, as
+    // their brand (if any) wasn't grounded.
+    const heldBack = [...reply.unconfirmed, ...reply.leftOut];
+    const held = heldBack.map(u => u.item);
+    const heldFoods = (await lookupFoods(supabase, held, [], log)).map((f, i) => applyStated(applyServing(f, held[i]), held[i]));
+    const offer = (u, i) => ({ slot: u.slot, food: heldFoods[i] });
+    const unconfirmed = reply.unconfirmed.map(offer);
+    const leftOut = reply.leftOut.map((u, i) => offer(u, reply.unconfirmed.length + i));
     log.info('done', { meals: meals.length, foods: meals.reduce((n, m) => n + m.foods.length, 0) });
-    return res.status(200).json({ meals, assumptions: reply.assumptions, dropped: reply.dropped });
+    return res.status(200).json({ meals, unconfirmed, leftOut, assumptions: reply.assumptions });
   } catch (err) {
     return failAI(500, 'Could not look up your foods, try again', { detail: err.message });
   }
