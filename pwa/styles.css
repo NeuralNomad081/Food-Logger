@@ -2573,3 +2573,18 @@ body.ai-unlimited .cost-tag { display: none; }
 .daylog-form { display: flex; flex-direction: column; gap: 8px; }
 .daylog-input { resize: none; min-height: 72px; line-height: 1.4; font: inherit; font-size: 16px; }
 @media (prefers-reduced-motion: reduce) { .daylog-msg.working p { animation: none; } }
+
+/* Today: the chat bar that opens "Log by typing" */
+.type-bar {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: 52px; padding: 0 8px 0 16px; margin: 4px 0 10px;
+  border: 1px solid var(--line); border-radius: 99px;
+  background: var(--surface); color: var(--muted); text-align: left;
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--t-fast) ease, transform .12s ease;
+}
+.type-bar:active { transform: scale(.99); border-color: var(--basil); }
+.type-bar > .icon { color: var(--basil); flex: none; }
+.type-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.type-bar-go { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--basil); color: var(--on-basil); }
+.type-bar-go .icon { width: 18px; height: 18px; }

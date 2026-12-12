@@ -1035,6 +1035,7 @@ function renderTodayTab() {
     ...slotHandlers(),
     openGoals: openGoalsSheet,
     logMeal: () => els.addBtn.click(),
+    onType: () => openDaylog(),
     workouts: hevy.workouts,
     showCheat: activityRows.length > 0,
     onStreak: () => setTab('progress'),

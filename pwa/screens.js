@@ -444,7 +444,7 @@ export function slotsView(slots, { goals, thumbUrls, mealRow, pinned = {}, onSki
 
 export function renderToday(root, {
   r, slots, thumbUrls, mealRow, openGoals, logMeal, workouts, showCheat, onStreak, onTraining, onCheat,
-  onSkip, onGhostLog, onGhostEdit, onSuggest = () => {}, onSnap = () => {}, pinned = {},
+  onSkip, onGhostLog, onGhostEdit, onSuggest = () => {}, onSnap = () => {}, onType = null, pinned = {},
 }) {
   const now = new Date();
   const nodes = [
@@ -491,6 +491,18 @@ export function renderToday(root, {
     el('h3', 'section-title', "Today's meals"),
     logged ? el('span', 'muted', `${logged} logged · ${fmt(t.calories)} kcal`) : null,
   ]));
+  // "Log by typing": looks like a chat box, opens the chat sheet.
+  if (onType) {
+    const chat = el('button', 'type-bar', [
+      icon('i-spark'),
+      el('span', 'type-bar-text', logged ? 'Ate something else? Type it here' : 'Tell me what you ate today…'),
+      el('span', 'type-bar-go', [icon('i-arrow')]),
+    ]);
+    chat.type = 'button';
+    chat.setAttribute('aria-label', 'Log meals by typing what you ate');
+    chat.addEventListener('click', onType);
+    nodes.push(chat);
+  }
   // With goals set, the meal rows below carry the empty state.
   if (!logged && !g?.calories) {
     const b = el('button', 'secondary-btn', [icon('i-camera'), el('span', null, 'Log your first meal')]);
