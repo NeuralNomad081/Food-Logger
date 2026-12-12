@@ -1956,7 +1956,7 @@ function previewCard(p) {
   }
   if (p.dropped?.length) {
     notes.push(el('div', 'daylog-note warn', [el('strong', null, 'Left out'),
-      el('p', null, `${p.dropped.join(', ')} ${p.dropped.length === 1 ? "wasn't" : "weren't"} in your words, so I left ${p.dropped.length === 1 ? 'it' : 'them'} out. Mention ${p.dropped.length === 1 ? 'it' : 'them'} again if you ate ${p.dropped.length === 1 ? 'it' : 'them'}.`)]));
+      el('p', null, `${p.dropped.join(', ')}: I couldn't match ${p.dropped.length === 1 ? 'this' : 'these'} to what you typed, so ${p.dropped.length === 1 ? "it's" : "they're"} not included. Type ${p.dropped.length === 1 ? 'it' : 'them'} again if you ate ${p.dropped.length === 1 ? 'it' : 'them'}.`)]));
   }
   const logBtn = el('button', 'primary-btn daylog-log', `Log ${p.meals.length} meal${p.meals.length === 1 ? '' : 's'}`);
   logBtn.type = 'button';

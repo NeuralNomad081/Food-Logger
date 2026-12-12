@@ -33,7 +33,8 @@ Rules:
 - Keep meals in the order the person wrote them. Slots: the morning meal is breakfast, midday lunch, the evening or night meal dinner; anything else (pre/post-workout, tea-time, between meals) is snack.
 - Read obvious typos and shorthand sensibly ("share" with milk and protein powder is a shake; "seed in" grapes means seedless). List each distinct food separately; for a shake or smoothie list each ingredient.
 - Amounts: when the person gives an amount, use exactly that amount and copy their words for it into "amount_said". When they give none, set "amount_said" to null and use one typical single serving (packaged products: one pack or one labelled serving, e.g. 1 bar, 1 scoop); say which in "quantity" with grams, e.g. "1 scoop (32 g)", and add one short line to "assumptions".
-- "grams" is the edible weight; drinks in ml count as grams.
+- "grams" is the edible weight; drinks in ml count as grams. For a count of whole items use a typical medium size each (apple 180 g, banana 120 g, orange 150 g, egg 50 g, roti 40 g, grape 5 g), not a small one.
+- A correction from the person replaces what it corrects and keeps everything else from before (a correction about milk leaves the apples in).
 - "units" is how many packaged units the amount is: bars, scoops, sachets, bottles, packs, pieces (2 scoops → 2; no amount given → 1). Use null when the amount is in grams, ml, cups, glasses or bowls.
 - "brand": Indian brands are common (Amul, MuscleBlaze, SuperYou, Yoga Bar, Mother Dairy, Epigamia, Haldiram's, Britannia, Parle, Nestlé). Write the brand's usual spelling ("super you" → "SuperYou") and give "name" as the product type with any variant or flavour the person said ("Fermented yeast protein, chocolate").
 - "usda_query" describes the food USDA FoodData Central style, main noun first with the preparation ("Milk, reduced fat" or "Apples, raw, with skin"). "brand" only when the person names a brand, else null.

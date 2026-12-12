@@ -123,3 +123,22 @@ test('applyServing uses the label serving for units or a missing amount', () => 
   assert.equal(applyServing(looked, { units: null, amount: 'user' }).grams, 30); // "30 g" stays
   assert.equal(applyServing({ ...looked, source: 'ai' }, { units: 2 }).grams, 30);
 });
+
+test('saidIn tolerates plurals and words spread over corrections', () => {
+  const chat = 'dinner 2 apples with 20 grapes\ncorrection 200 ml milk and apples with skins\n2 apples in dinner yes';
+  assert.equal(saidIn('apples with skin', chat), true);   // skins vs skin
+  assert.equal(saidIn('apple with skin', chat), true);
+  assert.equal(saidIn('3 apples', chat), false);          // numbers must match
+  assert.equal(saidIn('no sugar', 'coffee with no sugar'), false); // a negation is never a food
+  assert.equal(saidIn('sugar', 'coffee with no sugar'), false);
+  assert.equal(saidIn('chicken', chat), false);
+});
+
+test('verifyReply keeps apples quoted with a singular the user typed as plural', () => {
+  const chat = 'dinner 2 apples with 20 grapes\ncorrection apples with skins';
+  const r = verifyReply({ meals: [{ slot: 'dinner', foods: [
+    food({ name: 'Apples, raw, with skin', said: 'apples with skin', amount_said: '2 apples' }),
+  ] }] }, chat);
+  assert.equal(r.dropped.length, 0);
+  assert.equal(r.meals[0].items[0].amount, 'user');
+});

@@ -65,18 +65,43 @@ export function normWords(s) {
 const NEGATIONS = new Set(['no', 'without', 'zero', 'nil', 'skip', 'skipped', 'minus', 'not', 'except']);
 const FILLERS = new Set(['any', 'added', 'extra', 'the', 'a']);
 
-// Is span (the user's own words) in text, at least once not negated?
+// Words that join a phrase but don't name food or amount.
+const LINKS = new Set(['with', 'and', 'of', 'in', 'on', 'for', 'some', 'my', 'had', 'ate', 'eat', 'the', 'a', 'an']);
+const tokensOf = s => normWords(s).trim().split(' ').filter(Boolean);
+
+// Same word, allowing plurals and small endings (skin/skins, apple/apples,
+// protien/protein is NOT the same). Numbers must match exactly.
+export function sameWord(a, b) {
+  if (a === b) return true;
+  if (/\d/.test(a) || /\d/.test(b)) return false;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (long === `${short}s` || long === `${short}es`) return true;
+  return short.length >= 4 && long.startsWith(short) && long.length - short.length <= 2;
+}
+
+// Is the word at index i of toks negated ("no sugar", "without any sugar")?
+function negatedAt(toks, i) {
+  const w1 = toks[i - 1], w2 = toks[i - 2];
+  return NEGATIONS.has(w1) || (FILLERS.has(w1) && NEGATIONS.has(w2));
+}
+
+/*
+ * Are these the user's own words? Either the phrase appears (word by word,
+ * plurals allowed: "apples with skin" ~ "apples with skins"), or every
+ * meaningful word of it appears somewhere in their messages ("apples" in one,
+ * "skins" in a correction). Negated words ("no sugar") never count.
+ */
 export function saidIn(span, text) {
-  const needle = normWords(span);
-  if (needle.trim().length < 2) return false;
-  const hay = normWords(text);
-  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    // "no sugar", "without any sugar"; but "no sugar coffee" still has coffee.
-    const [w2, w1] = hay.slice(0, i).trim().split(' ').slice(-2);
-    const negated = NEGATIONS.has(w1) || (FILLERS.has(w1) && NEGATIONS.has(w2));
-    if (!negated) return true;
+  const needle = tokensOf(span);
+  if (!needle.length || needle.join('').length < 2) return false;
+  if (needle.some(w => NEGATIONS.has(w))) return false; // "no sugar" is not sugar
+  const hay = tokensOf(text);
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    if (needle.every((w, j) => sameWord(w, hay[i + j])) && !negatedAt(hay, i)) return true;
   }
-  return false;
+  const content = needle.filter(w => !LINKS.has(w) && !NEGATIONS.has(w) && !FILLERS.has(w));
+  return content.length > 0 && content.every(w =>
+    hay.some((h, i) => sameWord(w, h) && !negatedAt(hay, i)));
 }
 
 // Numbers the user typed ("24gms" → 24, "1.5 cups" → 1.5).
