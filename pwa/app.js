@@ -19,6 +19,7 @@ import { queueOverlay, xpFloat } from './celebrate.js';
 import { costTag } from './aicost.js';
 import { openUsers, resetUsers } from './users.js';
 import { mealTimes, previewText, DAYLOG_MAX_TURNS, DAYLOG_SLOTS } from './daylog.js';
+import { healthExport, parseExported, rememberExported } from './healthexport.js';
 
 const log = createLogger('app');
 
@@ -2163,6 +2164,46 @@ els.exportBtn.addEventListener('click', async () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   toast('Export downloaded');
+});
+
+/* ---------- Apple Health export ---------- */
+
+const HEALTH_EXPORTED_KEY = 'foodlog:healthExported';
+
+$('health-export-btn').addEventListener('click', async () => {
+  let entries;
+  try {
+    entries = await FoodAPI.listEntries();
+  } catch {
+    toast('Could not load meals to export. Check your connection.', 4000);
+    return;
+  }
+  const done = parseExported(localStorage.getItem(HEALTH_EXPORTED_KEY));
+  let data = healthExport(entries, done);
+  if (!data.samples.length) {
+    if (!healthExport(entries).samples.length) { toast('No analysed meals to export yet'); return; }
+    if (!confirm('Every meal has already been exported to Health. Export them all again? If you imported the last file, Health will count them twice.')) return;
+    data = healthExport(entries);
+  }
+  const name = `food-log-health-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([JSON.stringify(data, null, 2)], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'Food Logger → Apple Health' });
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+  } catch (err) {
+    if (err?.name !== 'AbortError') { log.warn('health export share failed:', err?.message); toast('Could not share the export', 3000); }
+    return;
+  }
+  const kept = rememberExported(done, data.samples, entries.map(e => e.id));
+  try { localStorage.setItem(HEALTH_EXPORTED_KEY, JSON.stringify(kept)); } catch (err) { log.warn('could not save health export ids:', err.message); }
+  toast(`${data.samples.length} meal${data.samples.length === 1 ? '' : 's'} exported for Apple Health`, 3000);
 });
 
 function blobToDataUrl(blob) {
